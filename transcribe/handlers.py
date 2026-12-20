@@ -21,18 +21,18 @@ else:
 
 
 QUESTIONS = [
-    ("train1", "Say the first train number, one digit at a time.",
-     "पहली ट्रेन का नंबर एक एक अंक करके बोलिए।"),
-    ("train1_start_station", "Say the first train's starting station name or spell the code.",
-     "पहली ट्रेन के शुरुआती स्टेशन का नाम या कोड बोलिए।"),
-    ("train1_start_date", "When does the first train start? Say the day, month and year.",
-     "पहली ट्रेन किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
-    ("train2", "Say the second train number, one digit at a time.",
-     "दूसरी ट्रेन का नंबर एक एक अंक करके बोलिए।"),
-    ("train2_start_station", "Say the second train's starting station name or spell the code.",
-     "दूसरी ट्रेन के शुरुआती स्टेशन का नाम या कोड बोलिए।"),
-    ("train2_start_date", "When does the second train start? Say the day, month and year.",
-     "दूसरी ट्रेन किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
+    ("train1", "First train number?",
+     "पहली ट्रेन नंबर?"),
+    ("train1_start_station", "Where do you get off?",
+     "कहाँ उतरेंगे?"),
+    ("train1_start_date", "First train start date? Day, month, year.",
+     "पहली ट्रेन की तारीख़? दिन, महीना, साल बोलिए।"),
+    ("train2", "Second train number?",
+     "दूसरी ट्रेन नंबर?"),
+    ("train2_start_station", "Where do you board?",
+     "कहाँ चढ़ेंगे?"),
+    ("train2_start_date", "Second train start date? Day, month, year.",
+     "दूसरी ट्रेन की तारीख़? दिन, महीना, साल बोलिए।"),
 ]
 
 
@@ -78,10 +78,10 @@ def prompt(language, answers, retry=False, partial=None):
     field, english, hindi = QUESTIONS[i]
     message = hindi if language == "hi-IN" else english
     if partial:
-        message = ("उस महीने की कौन सी तारीख? केवल दिन बोलिए।" if language == "hi-IN"
-                   else "Which day of that month? Say just the day.")
+        message = ("कौन सी तारीख़?" if language == "hi-IN"
+                   else "Which day?")
     elif retry:
-        message = ("कृपया फिर से बोलिए। " if language == "hi-IN" else "Please try again. ") + message
+        message = ("फिर बोलिए। " if language == "hi-IN" else "Try again. ") + message
     return {"status": "ask", "streaming": True, "field": field, "prompt": message, "retry": retry,
             "promptBase64": prompt_audio(message, language), "token": pack(language, answers, partial=partial)}
 

@@ -67,6 +67,8 @@ data "archive_file" "lambda_zip" {
     ".venv",
     ".env",
     "requirements.txt",
+    "test_*.py",
+    "clear_watches.py",
     "*.pyc",
   ]
 }
@@ -99,7 +101,7 @@ resource "aws_apigatewayv2_api" "http_api" {
 
   cors_configuration {
     allow_origins = var.cors_allow_origins
-    allow_methods = ["POST", "OPTIONS"]
+    allow_methods = ["POST", "DELETE", "OPTIONS"]
     allow_headers = ["content-type", "authorization"]
     max_age       = 3600
   }

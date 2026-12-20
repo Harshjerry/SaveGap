@@ -722,6 +722,51 @@ def test_multiday_impossible_pair_raises():
         assert "exceeds max_gap_hr" in str(e) or "before leg1 arrives" in str(e)
 
 
+def test_effective_stale_crit_scales_with_horizon():
+    assert de.effective_stale_crit_sec(0.5, 600) == 600.0
+    assert de.effective_stale_crit_sec(1.0, 600) == 600.0
+    assert de.effective_stale_crit_sec(2.5, 600) == 1200.0
+    assert de.effective_stale_crit_sec(4.0, 600) == 1800.0
+    assert de.effective_stale_crit_sec(8.0, 600) == 1800.0
+    assert de.effective_stale_crit_sec(None, 600) == 600.0
+
+
+def test_long_horizon_allows_sparser_pings():
+    # 25-min old live ping: STALE at 1 hr horizon, SAFE at 7 hr horizon (with comfortable gap)
+    near_trip = trip(gap=90)
+    near_res = de.evaluate(near_trip, L1(5, age=1500), {"source": "none", "delay_min": 0}, {}, NOW)
+    assert near_res["state"] == de.STALE
+    assert near_res["verdict_reason"]["code"] == "stale_live_feed"
+    assert "25 min old" in near_res["verdict_reason"]["summary"]
+
+    far_arr = NOW + timedelta(hours=7)
+    far_trip = {
+        "leg1_train": "12016", "leg2_train": "12430", "transfer_station": "NDLS",
+        "leg1_sched_arrival": de.iso(far_arr), "leg2_departure": de.iso(far_arr + timedelta(minutes=90)),
+        "platform_transfer_min": 10, "platform_variance_min": 3,
+    }
+    far_res = de.evaluate(far_trip, L1(5, age=1500), {"source": "none", "delay_min": 0}, {}, NOW)
+    assert far_res["state"] == de.SAFE, far_res
+    assert far_res["stale_critical_sec"] == 1800
+    assert far_res["verdict_reason"]["code"] == "safe_live"
+
+
+def test_verdict_reason_explanations():
+    no_live = de.evaluate(trip(gap=60), {"source": "none", "delay_min": 0, "last_seen_at": None},
+                          {"source": "none", "delay_min": 0}, {}, NOW)
+    assert no_live["state"] == de.WATCH
+    assert no_live["verdict_reason"]["code"] == "no_live_data"
+    assert "scheduled" in no_live["verdict_reason"]["summary"]
+
+    dep2 = run(10, leg2={"departed": True, "delay_min": 0.0})
+    assert dep2["state"] == de.MISSED
+    assert dep2["verdict_reason"]["code"] == "leg2_departed"
+
+    fog_res = run(30, gap=60, vis=150)
+    assert fog_res["state"] in (de.AT_RISK, de.MISSED)
+    assert fog_res["verdict_reason"]["code"] in ("fog_impact", "missed")
+
+
 if __name__ == "__main__":
     import sys
     fails = 0

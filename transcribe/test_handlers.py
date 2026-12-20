@@ -134,3 +134,14 @@ class HandlerTests(unittest.TestCase):
         self.assertTrue(result["isBase64Encoded"])
         self.assertEqual(base64.b64decode(result["body"]), b"mp3")
         self.assertIn("95 percent", synth.call_args.args[0])
+
+    @patch("transcribe.handlers.voice.synthesize", return_value=b"mp3")
+    def test_verdict_reason_voice(self, synth):
+        handlers.voice.voice_output(
+            {"verdict": "WATCH", "catch_probability": 0.99, "margin_min": 56,
+             "verdict_reason": {"code": "no_live_data", "summary": "scheduled"}}, "en-IN")
+        self.assertIn("Live status is not ready yet", synth.call_args.args[0])
+        handlers.voice.voice_output(
+            {"verdict": "WATCH", "catch_probability": 0.99, "margin_min": 56,
+             "verdict_reason": {"code": "no_live_data", "summary": "scheduled"}}, "hi-IN")
+        self.assertIn("लाइव स्थिति अभी उपलब्ध नहीं है", synth.call_args.args[0])
