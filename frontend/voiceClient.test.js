@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { collect, formValues, question } from "./src/api/voiceClient.js";
+import { collect, formValues, question, speak } from "./src/api/voiceClient.js";
 
 test("maps six strings to the existing connection form", () => {
   assert.deepEqual(formValues(["01234", "NZM", "2026-12-20", "12345", "NDLS", "2026-12-21"]), {
@@ -30,4 +30,30 @@ test("polls with only the latest token and language", async t => {
   });
   await collect("hi-IN", { token: "old", format: "webm", audioBase64: "YQ==" }, new AbortController().signal);
   assert.deepEqual(calls[1], { token: "new", language: "hi-IN" });
+});
+
+test("speaks the verdict, chance and rounded margin without long lists", async t => {
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    assert.deepEqual(JSON.parse(options.body), {
+      language: "hi-IN", verdict: "WATCH", catch_probability: .7, margin_min: -3,
+    });
+    return new Response("mp3");
+  });
+  await speak("hi-IN", { verdict: "WATCH", catch_probability: .7, margin_min: -3.1,
+    fallbacks: [{ name: "Express" }], transfer: { options: [{}] } });
+});
+
+test("streams short PCM chunks and keeps only final transcripts", async t => {
+  const { TranscribeStreamingClient } = await import("@aws-sdk/client-transcribe-streaming");
+  const { transcribe } = await import("./voiceStream.js");
+  t.mock.method(TranscribeStreamingClient.prototype, "send", async command => {
+    assert.equal(command.input.LanguageCode, "hi-IN");
+    const lengths = [];
+    for await (const event of command.input.AudioStream) lengths.push(event.AudioEvent.AudioChunk.length);
+    assert.deepEqual(lengths, [3200, 3200, 2]);
+    const results = [[true, "partial"], [false, "नई"], [false, "दिल्ली"]].map(
+      ([IsPartial, Transcript]) => ({ IsPartial, Alternatives: [{ Transcript }] }));
+    return { TranscriptResultStream: [{ TranscriptEvent: { Transcript: { Results: results } } }] };
+  });
+  assert.equal(await transcribe(Buffer.alloc(6402), "hi-IN", new AbortController().signal), "नई दिल्ली");
 });

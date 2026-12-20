@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { collect, encodeClip, formValues, question, speak } from "../api/voiceClient";
+import { collect, makeAnswer, formValues, question, speak } from "../api/voiceClient";
 import "./VoiceControls.css";
 
 const copy = {
@@ -81,7 +81,7 @@ function record(session) {
       const now = performance.now();
       if (rms > 0.009) { voiced++; last = now; }
       if (now - start > 15000 && voiced === 0) silent = true;
-      if ((voiced >= 2 && now - last > 1350) || now - start > 15000) stop();
+      if ((voiced >= 2 && now - last > 950) || now - start > 15000) stop();
     }, 80);
   }).finally(() => {
     clearInterval(timer);
@@ -144,6 +144,8 @@ export default function VoiceControls({ lang, result, disabled, onComplete, onBu
         signal.throwIfAborted();
         setPhase("playing");
         await play(context, bytes, signal);
+        const tip = await fetch("/voice/" + language + "-more.mp3", { signal });
+        if (tip.ok) await play(context, await tip.arrayBuffer(), signal);
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error("mic");
@@ -200,7 +202,7 @@ export default function VoiceControls({ lang, result, disabled, onComplete, onBu
         const { blob, format } = clip;
         signal.throwIfAborted();
         setPhase("waiting");
-        answer = { token: step.token, format, audioBase64: await encodeClip(blob) };
+        answer = await makeAnswer(step, blob, format);
       }
     } catch (error) {
       if (signal.aborted) return;

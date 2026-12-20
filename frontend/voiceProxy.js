@@ -1,4 +1,5 @@
 // Node only. Never forward browser credentials or sign caller-supplied URLs.
+import { transcribe } from "./voiceStream.js";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { defaultProvider } from "@aws-sdk/credential-provider-node";
@@ -36,19 +37,42 @@ export async function voiceProxy(req, res, next) {
     }
     const input = JSON.parse(Buffer.concat(chunks).toString());
     if (!["en-IN", "hi-IN"].includes(input?.language)) return fail(400);
-    const { language, ...rest } = input;
+    const { pcmBase64, language, ...rest } = input;
+    if ("transcript" in rest) return fail(400);
     const speak = req.url.endsWith("/speak");
     const path = req.url.slice(4);
-    const body = JSON.stringify(speak ? rest : input);
-    const query = speak ? { language } : {};
-    const request = await signer.sign(new HttpRequest({
-      hostname: host, path, query, method: "POST", body,
-      headers: { host, "content-type": "application/json" },
-    }));
-    const url = "https://" + host + path + (speak ? "?language=" + language : "");
-    const response = await fetch(url, {
-      method: "POST", headers: request.headers, body, redirect: "error", signal: AbortSignal.timeout(32000),
-    });
+    const batch = { language, ...rest };
+    const send = async payload => {
+      const body = JSON.stringify(payload);
+      const query = speak ? { language } : {};
+      const request = await signer.sign(new HttpRequest({
+        hostname: host, path, query, method: "POST", body,
+        headers: { host, "content-type": "application/json" },
+      }));
+      const url = "https://" + host + path + (speak ? "?language=" + language : "");
+      return fetch(url, {
+        method: "POST", headers: request.headers, body, redirect: "error", signal: AbortSignal.timeout(32000),
+      });
+    };
+    let response;
+    if (!speak && typeof pcmBase64 === "string" && rest.token && rest.audioBase64) {
+      const pcm = Buffer.from(pcmBase64, "base64");
+      if (pcm.length && pcm.length <= 512000 && pcm.length % 2 === 0) {
+        const cancel = new AbortController();
+        res.once("close", () => cancel.abort());
+        try {
+          const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(8000)]);
+          const transcript = await transcribe(pcm, language, signal);
+          if (transcript && !res.destroyed) {
+            response = await send({ language, token: rest.token, transcript });
+          }
+        } catch (error) {
+          console.warn("Streaming unavailable, using batch:", error.name);
+        }
+      }
+    }
+    if (res.destroyed) return;
+    if (!response || response.status === 422) response = await send(speak ? rest : batch);
     if (!response.ok) return fail(response.status);
     const bytes = Buffer.from(await response.arrayBuffer());
     res.writeHead(response.status, { "content-type": speak ? "audio/mpeg" : "application/json" });

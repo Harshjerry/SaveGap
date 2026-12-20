@@ -46,25 +46,41 @@ async function post(route, body, signal) {
 
 export async function collect(language, answer, signal) {
   let body = { language, ...answer };
-  for (let n = 0; n < 90; n++) {
+  for (let n = 0; n < 95; n++) {
     const step = await (await post("collect", body, signal)).json();
     if (step.status === "done" || step.status === "ask") return step;
     if (step.status !== "processing" || !step.token) throw new Error("Unexpected voice response");
     body = { language, token: step.token };
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    await new Promise(resolve => setTimeout(resolve, n < 10 ? 1000 : 2000));
     signal.throwIfAborted();
   }
   throw new Error("Transcription timed out");
 }
 
 export async function speak(language, result, signal) {
-  const { verdict, catch_probability, margin_min, confidence, leg1, leg2,
-    arr_station, dep_station, transfer, walk_min, fallbacks, arr_backups, warnings } = result;
+  const { verdict, catch_probability, margin_min } = result;
   return (await post("speak", {
-    language, detailed: true, verdict, catch_probability, margin_min, confidence,
-    leg1, leg2, arr_station, dep_station, transfer, walk_min, fallbacks, arr_backups,
-    warnings: Boolean(warnings?.length),
+    language, verdict, catch_probability,
+    margin_min: Number.isFinite(margin_min) ? Math.round(margin_min) : undefined,
   }, signal)).arrayBuffer();
+}
+
+// Preserve the original clip for browsers without an offline decoder and for batch fallback.
+export async function makeAnswer(step, blob, format) {
+  const answer = { token: step.token, format, audioBase64: await encodeClip(blob) };
+  if (step.streaming && blob.size <= 1500000 && window.OfflineAudioContext) {
+    try {
+      const decoder = new OfflineAudioContext(1, 1, 16000);
+      const buffer = await decoder.decodeAudioData(await blob.arrayBuffer());
+      const samples = buffer.getChannelData(0);
+      const pcm = new DataView(new ArrayBuffer(samples.length * 2));
+      samples.forEach((s, i) => pcm.setInt16(i * 2, Math.max(-32768, Math.min(32767, s * 32768)), true));
+      answer.pcmBase64 = await encodeClip(new Blob([pcm]));
+    } catch {
+      // The original MediaRecorder format can still be processed by batch Transcribe.
+    }
+  }
+  return answer;
 }
 
 export function encodeClip(blob) {
