@@ -9,6 +9,26 @@ from . import handlers
 
 @patch.dict("os.environ", SAVEGAP_BUCKET="test", VOICE_TOKEN_SECRET="x" * 32)
 class HandlerTests(unittest.TestCase):
+    @patch("transcribe.handlers.voice.synthesize", return_value=b"mp3")
+    def test_streaming(self, synth):
+        handlers.prompt_audio.cache_clear()
+        self.addCleanup(handlers.prompt_audio.cache_clear)
+        def turn(**fields):
+            return handlers.advance(handlers.Turn(language="en-IN", **fields))
+        with self.assertRaises(ValueError):
+            turn(transcript="12345")
+        step = turn()
+        self.assertTrue(step["streaming"])
+        turn()
+        synth.assert_called_once()
+        with self.assertRaises(ValueError):
+            turn(token=step["token"], transcript="12345", audioBase64="YQ==")
+        for text in ["12", "01234", "New Delhi", "December 2026", "21", "12919",
+                     "Bhopal Junction", "22 December 2026"]:
+            step = turn(token=step["token"], transcript=text)
+        self.assertEqual(step["values"], [
+            "01234", "NDLS", "2026-12-21", "12919", "BPL", "2026-12-22"])
+
     def test_station_names(self):
         for text, code in [("New Delhi railway station", "NDLS"), ("Hazrat Nizamuddin", "NZM"),
                            ("भोपाल जंक्शन", "BPL"), ("नई दिल्ली", "NDLS"), ("Pune Junction", "PUNE")]:
@@ -37,6 +57,10 @@ class HandlerTests(unittest.TestCase):
     def test_joined_station(self):
         for text in ("बीपीएल", "बी पीएल", "बी पी एल"):
             self.assertEqual(handlers.parse_answer(text, "hi-IN", [""] * 4), "BPL")
+
+    def test_streaming_hindi_date(self):
+        self.assertEqual(handlers.parse_answer("इक्कीस दिसम्बर दो हज़ार छब्बीस", "hi-IN",
+                                               ["12002", "NDLS"]), "2026-12-21")
 
     def test_spoken_dates(self):
         for text in ("twenty first of December twenty twenty six",

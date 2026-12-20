@@ -2,7 +2,11 @@
 
 Run `npm ci` and `npm run dev` from frontend with Node 22 and an AWS profile authorized for the two routes listed in ../transcribe/README.md. Keep VITE_SCORE_URL in frontend/.env. Do not put AWS credentials in Vite environment variables. Use localhost or HTTPS for microphone access.
 
-Choose English or Hindi, click Use voice, wait for Listening, then answer. Silence after speech advances the conversation. Each answer is sent automatically to AWS after a pause. Recordings are limited to 15 seconds and 2 MiB. Cancel ends the session. After the sixth answer, a short announcement plays. Cancel during that announcement to stop submission. Otherwise, the app automatically checks the captured values. Use Edit Connection to correct them. Speech starts on the results page. Use Stop or Listen to result to control playback. Manual submissions only play on request. Alert Me marks the current page without sending notifications.
+Choose English or Hindi, click Use voice, wait for Listening, then answer. Silence after speech advances the conversation. Each answer is sent automatically to AWS after a pause. Recordings are limited to 15 seconds and 2 MiB. Cancel ends the session. After the sixth answer, a short announcement plays. Cancel during that announcement to stop submission. Otherwise, the app automatically checks the captured values. Use Edit Connection to correct them. Speech starts on the results page with the verdict, probability and time margin, followed by a pointer to alternate trains and alerts. Use Stop or Listen to result to control playback. Manual submissions only play on request. Alert Me marks the current page without sending notifications.
+
+## Short recordings
+
+The Collect Lambda advertises streaming support on each question. When available, the browser also supplies 16 kHz mono PCM. The Node proxy sends the finished clip to Amazon Transcribe Streaming in 100 ms chunks, then forwards the final transcript with the signed turn token to Collect. The server role needs transcribe:StartStreamTranscription in ap-south-1. Audio capture still ends before transcription begins. If streaming is unavailable, the original recording uses the batch endpoint. Older Collect deployments automatically use batch.
 
 ## Station mapping
 

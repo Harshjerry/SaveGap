@@ -57,3 +57,7 @@ Package `handlers.py`, `voice.py`, `stations.py`, `stations.tsv`, `stations-lice
 Pass detailed=true in the JSON prediction with the two leg objects, arr_station, dep_station, transfer, confidence, walk_min, fallbacks, arr_backups and warnings. Speech includes available times in IST, platforms, delays, recommended and alternative transfers, up to three backup trains with at least 40% catch probability and the page-only Alert Me behavior. Omit detailed for the short prediction.
 
 Station names and codes were extracted from [Indian Railway Data](https://github.com/prasenjit-27/Indian-Railway-Data) under the included MIT license. The lookup also recognizes common Hindi names. In the Check Status integration the client overrides the two station questions for deboarding and pickup.
+
+## Streaming input
+
+An ask response with streaming=true lets the trusted server proxy send language, token and transcript (up to 512 characters) instead of audio. Only question tokens are valid for this path. It uses the same parsing and retry logic as batch input. The proxy rejects browser-supplied transcripts. Existing clients may continue uploading recordings and polling.

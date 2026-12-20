@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import time
+from functools import lru_cache
 from contextlib import closing
 from uuid import uuid4
 
@@ -39,6 +40,7 @@ class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     language: voice.Language
     token: str | None = Field(default=None, max_length=2048)
+    transcript: str | None = Field(default=None, max_length=512)
     audioBase64: str | None = Field(default=None, max_length=2800000)
     format: str | None = Field(default=None, pattern="^(webm|wav|mp3|mp4|m4a|ogg|flac|amr)$")
 
@@ -66,6 +68,11 @@ def unpack(token, language):
     return answers, job, source, partial
 
 
+@lru_cache(maxsize=40)
+def prompt_audio(message, language):
+    return base64.b64encode(voice.synthesize(message, language)).decode()
+
+
 def prompt(language, answers, retry=False, partial=None):
     i = len(answers)
     field, english, hindi = QUESTIONS[i]
@@ -75,9 +82,8 @@ def prompt(language, answers, retry=False, partial=None):
                    else "Which day of that month? Say just the day.")
     elif retry:
         message = ("कृपया फिर से बोलिए। " if language == "hi-IN" else "Please try again. ") + message
-    audio = voice.synthesize(message, language)
-    return {"status": "ask", "field": field, "prompt": message, "retry": retry,
-            "promptBase64": base64.b64encode(audio).decode(), "token": pack(language, answers, partial=partial)}
+    return {"status": "ask", "streaming": True, "field": field, "prompt": message, "retry": retry,
+            "promptBase64": prompt_audio(message, language), "token": pack(language, answers, partial=partial)}
 
 
 def parse_answer(text, language, answers, partial=None):
@@ -93,7 +99,7 @@ def parse_answer(text, language, answers, partial=None):
         text = re.sub(r"^(?:train(?: number)?|ट्रेन(?: नंबर)?)\s+(?:is\s+)?", "", text)
     original = text
     if language == "hi-IN":
-        text = voice.normalize_hindi(text)
+        text = voice.normalize_hindi(text.replace("हज़ार", "हजार"))
     if field.endswith("_start_date"):
         return voice.parse_date(text, partial).isoformat()
     if field.endswith("_start_station"):
@@ -115,13 +121,31 @@ def cleanup(s3, bucket, keys, aws, job):
             logging.warning("Voice cleanup failed for %s", job)
 
 
+def finish_answer(text, lang, answers, partial):
+    try:
+        answer = parse_answer(text, lang, answers, partial)
+    except voice.MissingDay as exc:
+        result = prompt(lang, answers, retry=True, partial=exc.partial)
+    except ValueError:
+        result = prompt(lang, answers, retry=True, partial=partial)
+    else:
+        answers.append(answer)
+        result = (prompt(lang, answers) if len(answers) < len(QUESTIONS) else
+                  {"status": "done", "values": voice.voice_input(*answers)})
+    return result
+
+
 def advance(turn):
     lang = turn.language
     if turn.token is None:
-        if turn.audioBase64 is not None or turn.format is not None:
+        if turn.audioBase64 is not None or turn.format is not None or turn.transcript is not None:
             raise ValueError("Start with language alone")
         return prompt(lang, [])
     answers, job, source, partial = unpack(turn.token, lang)
+    if turn.transcript is not None:
+        if job or turn.audioBase64 is not None or turn.format is not None:
+            raise ValueError("Transcript requires a question token only")
+        return finish_answer(turn.transcript, lang, answers, partial)
     if not job and not turn.audioBase64:
         return prompt(lang, answers, retry=True, partial=partial)
     bucket = os.environ["SAVEGAP_BUCKET"]
@@ -157,16 +181,7 @@ def advance(turn):
     if status == "COMPLETED":
         with closing(s3.get_object(Bucket=bucket, Key=output)["Body"]) as stream:
             records = json.load(stream)["results"]["transcripts"]
-        try:
-            answer = parse_answer(records[0].get("transcript") if records else "", lang, answers, partial)
-        except voice.MissingDay as exc:
-            result = prompt(lang, answers, retry=True, partial=exc.partial)
-        except ValueError:
-            result = prompt(lang, answers, retry=True, partial=partial)
-        else:
-            answers.append(answer)
-            result = (prompt(lang, answers) if len(answers) < len(QUESTIONS) else
-                      {"status": "done", "values": voice.voice_input(*answers)})
+        result = finish_answer(records[0].get("transcript") if records else "", lang, answers, partial)
     else:
         result = prompt(lang, answers, retry=True, partial=partial)
     cleanup(s3, bucket, [source, output], aws, job)
