@@ -146,6 +146,7 @@ def voice_input(train1, train1_start_station, train1_start_date,
 
 
 def voice_output(prediction: Prediction | dict, language="en-IN") -> bytes:
+    data = prediction if isinstance(prediction, dict) else {}
     prediction = Prediction.model_validate(prediction)
     if language not in LANGUAGES:
         raise ValueError("Unsupported language.")
@@ -173,6 +174,15 @@ def voice_output(prediction: Prediction | dict, language="en-IN") -> bytes:
             message += f" You should have {margin:g} minutes to spare after transferring."
         else:
             message += f" You may be {abs(margin):g} minutes short."
+    if data.get("detailed") is True:
+        if __package__:
+            from .narration import details
+        else:
+            from narration import details
+        try:
+            message += " " + details(data, hindi)
+        except (AttributeError, TypeError, OverflowError, KeyError) as exc:
+            raise ValueError("Invalid score details") from exc
     return synthesize(message, language)
 
 

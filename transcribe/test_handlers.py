@@ -9,6 +9,31 @@ from . import handlers
 
 @patch.dict("os.environ", SAVEGAP_BUCKET="test", VOICE_TOKEN_SECRET="x" * 32)
 class HandlerTests(unittest.TestCase):
+    def test_station_names(self):
+        for text, code in [("New Delhi railway station", "NDLS"), ("Hazrat Nizamuddin", "NZM"),
+                           ("भोपाल जंक्शन", "BPL"), ("नई दिल्ली", "NDLS"), ("Pune Junction", "PUNE")]:
+            self.assertEqual(handlers.parse_answer(text, "hi-IN", ["12002"]), code)
+        for text in ("Delhi", "Mumbai", "unknown station", "I don't know"):
+            with self.assertRaises(ValueError):
+                handlers.parse_answer(text, "en-IN", ["12002"])
+
+    @patch("transcribe.handlers.voice.synthesize", return_value=b"mp3")
+    def test_details(self, speak):
+        score = {"verdict": "WATCH", "catch_probability": .8, "detailed": True,
+                 "arr_station": "NZM", "dep_station": "NDLS",
+                 "transfer": {"recommended_mode": "metro", "options": [
+                     {"mode": "cab", "available": True, "expected_transfer_min": 44},
+                     {"mode": "metro", "available": True, "expected_transfer_min": 29}]},
+                 "fallbacks": [{"train_no": "12345", "probability": .7, "name": "Express",
+                                "departure": "2026-12-01T10:00:00Z", "from": "NDLS"}]}
+        for lang, phrases in [("en-IN", ["metro", "cab", "Alert Me", "03:30 PM"]),
+                              ("hi-IN", ["मेट्रो", "कैब", "अलर्ट मी"])]:
+            handlers.voice.voice_output(score, lang)
+            message = speak.call_args.args[0]
+            self.assertLess(message.index(phrases[0]), message.index(phrases[1]))
+            for phrase in phrases + ["Express", "1 2 3 4 5"]:
+                self.assertIn(phrase, message)
+
     def test_joined_station(self):
         for text in ("बीपीएल", "बी पीएल", "बी पी एल"):
             self.assertEqual(handlers.parse_answer(text, "hi-IN", [""] * 4), "BPL")
