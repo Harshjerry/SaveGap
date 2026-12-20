@@ -13,6 +13,27 @@ class HandlerTests(unittest.TestCase):
         for text in ("बीपीएल", "बी पीएल", "बी पी एल"):
             self.assertEqual(handlers.parse_answer(text, "hi-IN", [""] * 4), "BPL")
 
+    def test_spoken_dates(self):
+        for text in ("twenty first of December twenty twenty six",
+                     "December 21st, two thousand and twenty-six",
+                     "21 December two zero two six", "21/12/2026", "2026-12-21"):
+            self.assertEqual(handlers.parse_answer(text, "en-IN", ["", ""]), "2026-12-21")
+        for bad in ("", "December", "31 February 2026", "21 December", None):
+            with self.assertRaises(ValueError):
+                handlers.parse_answer(bad, "en-IN", ["", ""])
+        with self.assertRaises(handlers.voice.MissingDay) as day:
+            handlers.parse_answer("February twenty twenty eight", "en-IN", ["", ""])
+        self.assertEqual(day.exception.partial, [2, 2028])
+        self.assertEqual(handlers.parse_answer("twenty ninth", "en-IN", ["", ""], [2, 2028]), "2028-02-29")
+
+    def test_english_fields(self):
+        answers = []
+        for text in ("zero one two three four", "N.D.L.S.", "1 March 2027",
+                     "12345", "b p l", "March second twenty twenty seven"):
+            answers.append(handlers.parse_answer(text, "en-IN", answers))
+        self.assertEqual(handlers.voice.voice_input(*answers),
+                         ["01234", "NDLS", "2027-03-01", "12345", "BPL", "2027-03-02"])
+
     @patch("transcribe.handlers.boto3.Session")
     def test_conversation(self, session):
         aws = session.return_value.client.return_value
@@ -26,9 +47,19 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(step["field"], "train1")
         request(422, token=step["token"] + "x")
         request(422, language="en-IN", token=step["token"])
-        for field, text in [("train1", "123"), ("train1", "०१२३४"), ("train2", "12919"),
-                            ("train1_start_date", "२१ दिसंबर २०२६"),
-                            ("train2_start_date", "२२ दिसंबर २०२६"), ("station", "बी पी एल")]:
+        missing = request(token=step["token"], audioBase64="")
+        self.assertEqual(missing["field"], "train1")
+        self.assertTrue(missing["retry"])
+        turns = [
+            ("train1", "123"), ("train1", "०१२३४"),
+            ("train1_start_station", ""), ("train1_start_station", "एन डी एल एस"),
+            ("train1_start_date", "दिसंबर दो हजार छब्बीस"),
+            ("train1_start_date", "३२"), ("train1_start_date", "इक्कीस"),
+            ("train2", "01234"), ("train2", "12919"),
+            ("train2_start_station", "बीपीएल"),
+            ("train2_start_date", "बाईस दिसंबर दो हज़ार छब्बीस"),
+        ]
+        for field, text in turns:
             self.assertEqual(step["field"], field)
             self.assertEqual(base64.b64decode(step["promptBase64"]), b"mp3")
             pending = request(202, token=step["token"], format="webm", audioBase64="YQ==")
@@ -39,12 +70,12 @@ class HandlerTests(unittest.TestCase):
             data = {"results": {"transcripts": [{"transcript": text}]}}
             aws.get_object.return_value = {"Body": io.BytesIO(json.dumps(data).encode())}
             step = request(token=pending["token"])
-            if text == "123":
+            if text in ("123", "", "दिसंबर दो हजार छब्बीस", "३२", "01234"):
                 self.assertTrue(step["retry"])
         self.assertEqual(step, {"status": "done", "values": [
-            "01234", "12919", "2026-12-21", "2026-12-22", "BPL"]})
-        self.assertEqual(aws.delete_object.call_count, 12)
-        self.assertEqual(aws.delete_transcription_job.call_count, 6)
+            "01234", "NDLS", "2026-12-21", "12919", "BPL", "2026-12-22"]})
+        self.assertEqual(aws.delete_object.call_count, 2 * len(turns))
+        self.assertEqual(aws.delete_transcription_job.call_count, len(turns))
 
     @patch("transcribe.handlers.voice.synthesize", return_value=b"mp3")
     def test_output(self, synth):
