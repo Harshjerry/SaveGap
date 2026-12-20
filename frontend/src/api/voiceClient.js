@@ -4,12 +4,12 @@ const questions = [
 ];
 const stationPrompts = {
   "en-IN": [
-    "Where will you get off the first train? Say the full station name or spell its code.",
-    "Where will you board the second train? Say the full station name or spell its code."
+    "Where do you get off?",
+    "Where do you board?"
   ],
   "hi-IN": [
-    "आप पहली ट्रेन से कहाँ उतरेंगे? स्टेशन का पूरा नाम या कोड बोलिए।",
-    "आप दूसरी ट्रेन में कहाँ चढ़ेंगे? स्टेशन का पूरा नाम या कोड बोलिए।"
+    "कहाँ उतरेंगे?",
+    "कहाँ चढ़ेंगे?"
   ]
 };
 
@@ -25,6 +25,27 @@ export function question(step, language) {
     audio: station ? "/voice/" + language + (index === 1 ? "-drop.mp3" : "-pickup.mp3")
       : "data:audio/mpeg;base64," + step.promptBase64,
   };
+}
+
+export function partialValuesFromToken(token) {
+  if (typeof token !== "string") return null;
+  try {
+    const payload = token.split(".")[0];
+    if (!payload) return null;
+    const b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const decoded = JSON.parse(atob(padded));
+    const answers = Array.isArray(decoded) ? decoded[2] : null;
+    if (!Array.isArray(answers) || answers.length === 0) return null;
+    const keys = ["train1", "train1_dest", "train1_start_date", "train2", "train2_start", "train2_start_date"];
+    const out = {};
+    answers.forEach((val, idx) => {
+      if (idx < keys.length && typeof val === "string" && val.trim()) out[keys[idx]] = val;
+    });
+    return Object.keys(out).length ? out : null;
+  } catch {
+    return null;
+  }
 }
 
 export function formValues(values) {
@@ -58,11 +79,13 @@ export async function collect(language, answer, signal) {
 }
 
 export async function speak(language, result, signal) {
-  const { verdict, catch_probability, margin_min } = result;
-  return (await post("speak", {
+  const { verdict, catch_probability, margin_min, verdict_reason } = result;
+  const payload = {
     language, verdict, catch_probability,
     margin_min: Number.isFinite(margin_min) ? Math.round(margin_min) : undefined,
-  }, signal)).arrayBuffer();
+  };
+  if (verdict_reason) payload.verdict_reason = verdict_reason;
+  return (await post("speak", payload, signal)).arrayBuffer();
 }
 
 // Preserve the original clip for browsers without an offline decoder and for batch fallback.

@@ -1465,14 +1465,17 @@ def live_connection_score(leg1, leg2, station=None, *, arr_station=None, dep_sta
     elif not same_station and res["components"].get("transfer_source") == "approximated_traffic":
         conf = min(conf, 0.85)
 
+    verdict_reason = res.get("verdict_reason")
     cancelled = ("CANCELLED" in ex1 or "CANCELED" in ex1) and leg1_in["source"] != "observed"
     cancelled = cancelled or ("CANCELLED" in ex2 or "CANCELED" in ex2)
     if cancelled:
         verdict, score, catch_prob = de.MISSED, 0, 0.0
+        verdict_reason = {"code": "cancelled", "summary": "One of the trains is cancelled."}
     elif ex1 or ex2:
         conf = min(conf, 0.5)
         if verdict == de.SAFE:
             verdict = de.WATCH
+            verdict_reason = {"code": "service_exception", "summary": "Service alert reported — re-check train status."}
 
     # ---- backups (search after leg1's predicted delayed arrival)
     A_model = res["model_a"]
@@ -1512,6 +1515,9 @@ def live_connection_score(leg1, leg2, station=None, *, arr_station=None, dep_sta
 
     return {
         "verdict": verdict,
+        "verdict_reason": verdict_reason,
+        "last_seen_age_sec": res.get("last_seen_age_sec"),
+        "stale_critical_sec": res.get("stale_critical_sec"),
         "score": score,
         "catch_probability": catch_prob,
         "margin_min": res["margin_min"],

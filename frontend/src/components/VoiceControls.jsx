@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { collect, makeAnswer, formValues, question, speak } from "../api/voiceClient";
+import { collect, makeAnswer, formValues, partialValuesFromToken, question, speak } from "../api/voiceClient";
 import "./VoiceControls.css";
 
 const copy = {
@@ -38,13 +38,17 @@ async function play(context, bytes, signal) {
   source.buffer = buffer;
   source.connect(context.destination);
   await new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
+    const abort = () => {
+      try { source.stop(); } catch {}
+      reject(signal.reason);
+    };
     signal.addEventListener("abort", abort, { once: true });
     source.onended = () => {
       signal.removeEventListener("abort", abort);
       resolve();
     };
-    source.start();
+    // Short lead-in stops audio outputs/headsets from clipping the first words.
+    source.start(context.currentTime + 0.2);
   });
 }
 
@@ -91,7 +95,7 @@ function record(session) {
   });
 }
 
-export default function VoiceControls({ lang, result, disabled, onComplete, onBusy, autoplay }) {
+export default function VoiceControls({ lang, result, disabled, onComplete, onPartial, onBusy, autoplay }) {
   const t = copy[lang];
   const language = lang === "hi" ? "hi-IN" : "en-IN";
   const active = useRef(null);
@@ -179,6 +183,8 @@ export default function VoiceControls({ lang, result, disabled, onComplete, onBu
         }
         retries = step.retry ? retries + 1 : 0;
         if (retries > 3) throw new Error("quiet");
+        const partial = partialValuesFromToken(step.token);
+        if (partial && onPartial) onPartial(partial);
         const q = question(step, language);
         setPrompt({ ...q, retry: step.retry });
         setPhase("playing");
@@ -206,6 +212,7 @@ export default function VoiceControls({ lang, result, disabled, onComplete, onBu
       }
     } catch (error) {
       if (signal.aborted) return;
+      console.warn("Voice error:", error);
       const micError = error.message === "mic" || ["NotAllowedError", "NotFoundError"].includes(error.name);
       setMessage(micError ? t.mic : error.message === "quiet" ? t.quiet : t.error);
     } finally {

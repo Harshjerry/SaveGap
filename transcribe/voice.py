@@ -134,6 +134,7 @@ class Prediction(BaseModel):
     state: str = Field(validation_alias=AliasChoices("state", "verdict"))
     catch_probability: float = Field(ge=0, le=1)
     margin_min: float | None = Field(default=None, allow_inf_nan=False)
+    verdict_reason: dict | None = Field(default=None)
 
 
 def voice_input(train1, train1_start_station, train1_start_date,
@@ -161,7 +162,18 @@ def voice_output(prediction: Prediction | dict, language="en-IN") -> bytes:
     }
     if prediction.state not in labels:
         raise ValueError("Unknown prediction state.")
-    message = labels[prediction.state][int(hindi)]
+    reason_code = (prediction.verdict_reason or {}).get("code")
+    if prediction.state == "WATCH" and reason_code == "no_live_data":
+        message = ("लाइव स्थिति अभी उपलब्ध नहीं है। समय-सारणी के अनुसार," if hindi else
+                   "Live status is not ready yet. Based on schedule,")
+    elif prediction.state == "WATCH" and reason_code == "service_exception":
+        message = ("सेवा संबंधी सूचना मिली है। अपनी ट्रेन की स्थिति फिर से जाँचें।" if hindi else
+                   "A service alert was reported. Please re-check your train status.")
+    elif prediction.state == "MISSED" and reason_code == "cancelled":
+        message = ("एक ट्रेन रद्द है। कृपया विकल्प देखें।" if hindi else
+                   "One of the trains is cancelled. Please check backup options.")
+    else:
+        message = labels[prediction.state][int(hindi)]
     probability = round(100 * prediction.catch_probability)
     message += (f" अगली ट्रेन मिलने की संभावना {probability} प्रतिशत है।" if hindi else
                 f" Estimated chance of making it is {probability} percent.")

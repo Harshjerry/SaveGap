@@ -79,6 +79,64 @@ def staleness_sigma_min(age): return 10.0 if age is None else interp(max(age, 0.
 def confidence_from_age(age): return 0.5 if age is None else round(interp(max(age, 0.0), _CONF_AGE), 3)
 
 
+def effective_stale_crit_sec(horizon_hr=None, base_crit=600.0):
+    """Scale stale threshold by time to arrival: strict near the junction (10 min at <=1 hr),
+    more tolerant hours out (up to 30 min at >=4 hr) where station pings are naturally sparser."""
+    base = float(base_crit)
+    if horizon_hr is None:
+        return base
+    h = max(float(horizon_hr), 0.0)
+    if h <= 1.0:
+        return base
+    if h >= 4.0:
+        return base * 3.0
+    return base * (1.0 + 2.0 * (h - 1.0) / 3.0)
+
+
+def explain_verdict(state, prob, age_sec, src_a, margin_min, *, leg2_departed=False, observed=False,
+                    fog_min=0.0, reported_delay_min=0.0, transfer_estimated=False, stale_crit=600.0):
+    """Return a concise, human-readable {code, summary} explaining why `state` was chosen."""
+    m = 0 if margin_min is None else round(margin_min)
+    d = 0 if reported_delay_min is None else round(reported_delay_min)
+    f = 0 if fog_min is None else round(fog_min)
+
+    if leg2_departed and not observed:
+        return {"code": "leg2_departed", "summary": "Train 2 has already departed."}
+    if observed:
+        if state == SAFE:
+            return {"code": "observed_safe", "summary": f"Train 1 arrived with ~{max(m, 0)} min to spare."}
+        if state in (AT_RISK, MISSED):
+            return {"code": "observed_missed", "summary": f"Train 1 arrived too late ({abs(m)} min short)."}
+    if state == MISSED:
+        return {"code": "missed", "summary": f"Likely missed ({abs(m)} min short). Check backups."}
+    if state == AT_RISK:
+        if f >= 5:
+            return {"code": "fog_impact", "summary": f"At risk — fog adds ~{f} min delay."}
+        if d >= 10:
+            return {"code": "delay_impact", "summary": f"At risk — Train 1 is {d} min late (~{m} min left)."}
+        return {"code": "at_risk", "summary": f"At risk — only ~{m} min to spare."}
+    if state == STALE:
+        if age_sec is None:
+            return {"code": "stale_live_feed", "summary": "Live update age unknown — re-check shortly."}
+        age_min = max(1, round(age_sec / 60.0))
+        return {"code": "stale_live_feed", "summary": f"Last live update is {age_min} min old — re-check shortly."}
+    if state == WATCH:
+        if src_a in ("none", "history"):
+            if m >= 25 and prob >= 0.90:
+                return {"code": "no_live_data", "summary": f"~{m} min to spare (scheduled). Live status isn't ready yet."}
+            return {"code": "no_live_data", "summary": "Based on schedule — live status isn't ready yet."}
+        if transfer_estimated and (margin_min is None or margin_min < 25.0):
+            return {"code": "estimated_transfer", "summary": f"~{m} min to spare, but transfer time is estimated."}
+        if f >= 5:
+            return {"code": "fog_impact", "summary": f"Tight — fog adds ~{f} min delay (~{m} min left)."}
+        if d >= 10:
+            return {"code": "tight_margin", "summary": f"Tight — Train 1 is {d} min late (~{m} min left)."}
+        return {"code": "tight_margin", "summary": f"Tight — only ~{m} min to spare."}
+    if d > 0:
+        return {"code": "safe_live", "summary": f"Safe — {d} min late, still ~{max(m, 0)} min to spare."}
+    return {"code": "safe_live", "summary": f"Safe — ~{max(m, 0)} min to spare."}
+
+
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371.0088
     p1, p2 = math.radians(float(lat1)), math.radians(float(lat2))
@@ -509,16 +567,18 @@ def evaluate_transfer_options(A, B, gap_min, transfer_options, vis=None, horizon
 
 
 def classify(prob, age_sec, src_a, *, stale_crit=600, prev_state=None, observed=False,
-             p_safe=.90, p_risk=.70, p_missed=.05, hyst=None, transfer_estimated=False, margin_min=None):
+             p_safe=.90, p_risk=.70, p_missed=.05, hyst=None, transfer_estimated=False, margin_min=None,
+             horizon_hr=None):
     h = {**DEFAULTS["hyst"], **(hyst or {})}
     miss_t = p_missed + (h["missed"] if prev_state == MISSED else 0.0)
     risk_t = p_risk + (h["risk"] if prev_state == AT_RISK else 0.0)
     safe_t = p_safe + (h["safe"] if prev_state in (WATCH, AT_RISK, STALE) else 0.0)
+    eff_stale_crit = effective_stale_crit_sec(horizon_hr, stale_crit)
     if prob < miss_t:
         return MISSED
     if prob < risk_t:
         return AT_RISK
-    if not observed and src_a in ("live", "cached-live") and (age_sec is None or age_sec >= stale_crit):
+    if not observed and src_a in ("live", "cached-live") and (age_sec is None or age_sec >= eff_stale_crit):
         return STALE
     if prob < safe_t or src_a in ("none", "history"):   # no live evidence -> never better than WATCH
         return WATCH
@@ -579,16 +639,26 @@ def evaluate(trip, leg1, leg2, weather, now, *, prev_state=None, params=None):
     prob = round(prob if observed else min(prob, 0.99), 4)
 
     margin = gap + e_dep - e_arr - eff_transfer
+    eff_stale_crit = effective_stale_crit_sec(A["horizon_hr"], float(g("stale_critical_sec")))
     state = classify(prob, A["age_sec"], A["source"], stale_crit=float(g("stale_critical_sec")),
                      prev_state=prev_state, observed=observed, p_safe=g("p_safe"), p_risk=g("p_risk"),
                      p_missed=g("p_missed"), hyst=trip.get("hyst"),
-                     transfer_estimated=(transfer_source == "estimated"), margin_min=margin)
+                     transfer_estimated=(transfer_source == "estimated"), margin_min=margin,
+                     horizon_hr=A["horizon_hr"])
     if leg2.get("departed") and not observed:
         state = MISSED
+    verdict_reason = explain_verdict(
+        state, prob, A["age_sec"], A["source"], margin,
+        leg2_departed=bool(leg2.get("departed")), observed=observed,
+        fog_min=A["fog_min"], reported_delay_min=float(leg1.get("delay_min") or 0.0),
+        transfer_estimated=(transfer_source == "estimated"), stale_crit=eff_stale_crit,
+    )
 
     eta50, eta90 = quantile(A, 0.5), quantile(A, 0.9)
     return {
         "state": state, "score": round(100 * prob), "catch_probability": prob,
+        "verdict_reason": verdict_reason,
+        "stale_critical_sec": round(eff_stale_crit),
         "margin_min": round(margin, 1),
         "predicted_arrival": iso(s_arr + timedelta(minutes=eta50)),
         "eta_p50": iso(s_arr + timedelta(minutes=eta50)),

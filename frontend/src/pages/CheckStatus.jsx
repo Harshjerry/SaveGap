@@ -1,6 +1,7 @@
 import VoiceControls from "../components/VoiceControls";
+import HowItWorksModal from "../components/HowItWorksModal";
 import { useEffect, useRef, useState } from "react";
-import { scoreByManualSix } from "../api/savegapClient";
+import { createWatch, deleteWatch, refreshWatch, scoreByManualSix } from "../api/savegapClient";
 
 function todayIsoIST(offsetDays = 0) {
   const now = new Date();
@@ -17,26 +18,64 @@ function todayIsoIST(offsetDays = 0) {
   return baseUtc.toISOString().slice(0, 10);
 }
 
-function getDefaultSampleDateIST() {
-  const hourIST = Number(
+function getCurrentHourIST() {
+  return Number(
     new Intl.DateTimeFormat("en-IN", {
       timeZone: "Asia/Kolkata",
       hour: "2-digit",
       hour12: false,
     }).format(new Date())
   );
-  return hourIST >= 15 ? todayIsoIST(1) : todayIsoIST(0);
 }
 
-const DEFAULT_SAMPLE_DATE = getDefaultSampleDateIST();
+// Both pairs run daily (Mon–Sun) and arrive/depart on Day 1 (same day as origin start date).
+const SAMPLE_PRESETS = {
+  morning: {
+    train1: "12059", // Kota–NZM Jan Shatabdi Exp (daily, KOTA 06:10 -> NZM 12:10)
+    train2: "12724", // Telangana Exp (daily, NDLS 16:00 -> HYB)
+    train1_dest: "NZM",
+    train2_start: "NDLS",
+    cutoffHourIST: 12,
+  },
+  evening: {
+    train1: "12413", // Pooja SF Exp (daily, AII 14:10 -> DLI 21:45)
+    train2: "12430", // NDLS–Lucknow AC SF Exp (daily, NDLS 23:25 -> LKO)
+    train1_dest: "DLI",
+    train2_start: "NDLS",
+    cutoffHourIST: 21,
+  },
+};
+
+function getPresetForm(presetKey) {
+  const preset = SAMPLE_PRESETS[presetKey] || SAMPLE_PRESETS.morning;
+  const hourIST = getCurrentHourIST();
+  const sampleDate = hourIST >= preset.cutoffHourIST ? todayIsoIST(1) : todayIsoIST(0);
+  return {
+    train1: preset.train1,
+    train2: preset.train2,
+    train1_dest: preset.train1_dest,
+    train2_start: preset.train2_start,
+    train1_start_date: sampleDate,
+    train2_start_date: sampleDate,
+    transfer_mode: "auto",
+  };
+}
+
+function getDefaultPresetKeyIST() {
+  const hourIST = getCurrentHourIST();
+  // Morning (< 12:00 IST): morning pair today
+  // Second half (12:00–20:59 IST): evening pair today
+  // Late night (>= 21:00 IST): morning pair tomorrow
+  return hourIST >= 12 && hourIST < 21 ? "evening" : "morning";
+}
 
 const INITIAL_FORM = {
-  train1: "12192",
-  train2: "22477",
-  train1_dest: "NZM",
-  train2_start: "NDLS",
-  train1_start_date: DEFAULT_SAMPLE_DATE,
-  train2_start_date: DEFAULT_SAMPLE_DATE,
+  train1: "",
+  train2: "",
+  train1_dest: "",
+  train2_start: "",
+  train1_start_date: "",
+  train2_start_date: "",
   transfer_mode: "auto",
 };
 
@@ -46,24 +85,24 @@ const COPY = {
     editConnection: "Edit Connection",
     pageTitle: "Will you make your connection?",
     pageSub: "Enter both trains, their start dates, and the stations where you drop off and board.",
-    sample1: "Sample: 12192 → 22477 (NZM → NDLS)",
-    sample2: "Sample: 12279 → 12430 (NZM → NDLS)",
+    sample1: "Morning (Daily): 12059 → 12724",
+    sample2: "Evening (Daily): 12413 → 12430",
     train1: "Train 1",
     train1No: "Train 1 number",
-    train1NoPh: "e.g. 12192",
+    train1NoPh: "e.g. 12059",
     train1Drop: "Train 1 drop station",
     train1DropPh: "e.g. NZM",
     train1Date: "Train 1 start date",
     train2: "Train 2",
     train2No: "Train 2 number",
-    train2NoPh: "e.g. 22477",
+    train2NoPh: "e.g. 12724",
     train2Pickup: "Train 2 pickup station",
     train2PickupPh: "e.g. NDLS",
     train2Date: "Train 2 start date",
     checking: "Checking live train status...",
     checkBtn: "Check connection",
     footnote:
-      "Live RailRadar delays, weather fog & transfer routing. Sample dates roll to tomorrow after 15:00 IST.",
+      "Live RailRadar delays, weather fog & transfer routing. Samples auto-pick morning/evening daily trains based on IST time.",
     messagePrefix: "Connection Message:",
   },
   hi: {
@@ -71,24 +110,24 @@ const COPY = {
     editConnection: "कनेक्शन बदलें",
     pageTitle: "क्या आप अगली ट्रेन पकड़ पाएंगे?",
     pageSub: "दोनों ट्रेन नंबर, उनकी शुरुआती तारीख और बदलने वाले स्टेशन दर्ज करें।",
-    sample1: "सैंपल: 12192 → 22477 (NZM → NDLS)",
-    sample2: "सैंपल: 12279 → 12430 (NZM → NDLS)",
+    sample1: "सुबह (रोज़ाना): 12059 → 12724",
+    sample2: "शाम (रोज़ाना): 12413 → 12430",
     train1: "ट्रेन 1",
     train1No: "ट्रेन 1 नंबर",
-    train1NoPh: "जैसे 12192",
+    train1NoPh: "जैसे 12059",
     train1Drop: "ट्रेन 1 उतरने का स्टेशन",
     train1DropPh: "जैसे NZM",
     train1Date: "ट्रेन 1 शुरू होने की तारीख",
     train2: "ट्रेन 2",
     train2No: "ट्रेन 2 नंबर",
-    train2NoPh: "जैसे 22477",
+    train2NoPh: "जैसे 12724",
     train2Pickup: "ट्रेन 2 चढ़ने का स्टेशन",
     train2PickupPh: "जैसे NDLS",
     train2Date: "ट्रेन 2 शुरू होने की तारीख",
     checking: "लाइव ट्रेन स्थिति जांची जा रही है...",
     checkBtn: "कनेक्शन जांचें",
     footnote:
-      "लाइव RailRadar देरी, कोहरा और ट्रांसफर रूटिंग। 15:00 IST के बाद सैंपल तारीख कल की हो जाती है।",
+      "लाइव RailRadar देरी, कोहरा और ट्रांसफर रूटिंग। IST समय के हिसाब से सुबह/शाम की रोज़ाना ट्रेनें अपने आप चुनी जाती हैं।",
     messagePrefix: "कनेक्शन संदेश:",
   },
 };
@@ -129,8 +168,90 @@ function addMinutesIso(isoStr, mins) {
   return new Date(d.getTime() + Number(mins) * 60000).toISOString();
 }
 
-function getVerdictMeta(verdict, marginMin) {
+function simulateDenseFog(raw) {
+  if (!raw) return raw;
+  const fogDelayAdd = 38; // ~14 min/hr dense fog (100 m) exposure on approach
+  const cabMult = 1.45; // matches _CAB_FOG_MULT at 100 m in decision_engine.py
+  const origMargin = Number(raw.margin_min || 0);
+  const origScore = Number(raw.score || 0);
+  const origDelay = Number(raw.leg1?.live_delay_min ?? raw.leg1?.typical_delay_min ?? 0);
+
+  const origOpts = raw.transfer?.options || [];
+  let cabExtraMin = 0;
+  const simOpts = origOpts.map((opt) => {
+    if (opt.mode === "cab" && opt.available && opt.drive_min != null) {
+      const driveEff = Math.round(opt.drive_min * cabMult);
+      const extra = driveEff - Math.round(opt.drive_min);
+      cabExtraMin = Math.max(cabExtraMin, extra);
+      return {
+        ...opt,
+        drive_min: driveEff,
+        expected_transfer_min: Math.round((opt.expected_transfer_min || 0) + extra),
+        source: "fog_sim",
+      };
+    }
+    return opt;
+  });
+
+  const hasMetro = simOpts.some((o) => o.mode === "metro" && o.available);
+  const simRecMode = hasMetro ? "metro" : raw.transfer?.recommended_mode;
+  const transferPenalty = raw.transfer?.recommended_mode === "cab" && !hasMetro ? cabExtraMin : 0;
+
+  const newMargin = Math.round((origMargin - fogDelayAdd - transferPenalty) * 10) / 10;
+  const newScore = newMargin < -5 ? Math.max(8, Math.min(origScore, 24)) : newMargin < 10 ? Math.min(origScore, 54) : newMargin < 25 ? Math.min(origScore, 76) : Math.min(origScore, 88);
+  const newVerdict = newScore < 5 ? "MISSED" : newScore < 70 ? "AT_RISK" : newScore < 90 ? "WATCH" : "SAFE";
+  const newEta = addMinutesIso(raw.leg1?.eta_p50, fogDelayAdd) || raw.leg1?.eta_p50;
+  const newEta90 = addMinutesIso(raw.leg1?.eta_p90, fogDelayAdd + 15) || raw.leg1?.eta_p90;
+
+  return {
+    ...raw,
+    simulated_fog: true,
+    verdict: newVerdict,
+    score: Math.round(newScore),
+    catch_probability: Math.round(newScore) / 100,
+    margin_min: newMargin,
+    verdict_reason: {
+      code: "fog_impact",
+      summary: `Simulated dense fog (100 m): +${fogDelayAdd}m arrival delay${hasMetro ? " · switched to fog-immune Metro" : ""}.`,
+    },
+    leg1: {
+      ...raw.leg1,
+      live_delay_min: origDelay + fogDelayAdd,
+      eta_p50: newEta,
+      eta_p90: newEta90,
+    },
+    transfer: {
+      ...raw.transfer,
+      recommended_mode: simRecMode,
+      options: simOpts,
+    },
+    breakdown: {
+      ...raw.breakdown,
+      visibility_m: 100,
+      fog_penalty_min: (raw.breakdown?.fog_penalty_min || 0) + fogDelayAdd,
+    },
+  };
+}
+
+function fmtAgeLabel(ageSec) {
+  if (ageSec == null || Number.isNaN(Number(ageSec))) return "";
+  const mins = Math.round(Number(ageSec) / 60);
+  if (mins < 1) return "Updated just now";
+  if (mins < 60) return `Updated ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem ? `Updated ${hrs}h ${rem}m ago` : `Updated ${hrs}h ago`;
+}
+
+function getVerdictMeta(verdict, marginMin, result) {
   const m = marginMin == null ? 0 : Math.round(marginMin);
+  const score = result?.score ?? 0;
+  const conf = result?.confidence ?? 0;
+  const leg2Departed = Boolean(result?.leg2?.departed);
+  const train1Label = result?.leg1?.train_no ? `Train ${result.leg1.train_no}` : "Train 1";
+  const reason = result?.verdict_reason;
+  const reasonBanner = reason?.summary || "";
+  const ageMin = result?.last_seen_age_sec != null ? Math.max(1, Math.round(result.last_seen_age_sec / 60)) : null;
   switch (verdict) {
     case "SAFE":
       return {
@@ -138,8 +259,9 @@ function getVerdictMeta(verdict, marginMin) {
         gif: "/assets/safe_green_transparent.gif",
         cardClass: "sg-verdict-safe",
         pillClass: "sg-pill-safe",
+        pillLabel: "SAFE",
         title: "Safe — plenty of time",
-        banner: `Looking good. You have ~${Math.max(m, 0)} min to spare for your transfer.`,
+        banner: reasonBanner || `Looking good. You have ~${Math.max(m, 0)} min to spare for your transfer.`,
       };
     case "MISSED":
       return {
@@ -147,8 +269,9 @@ function getVerdictMeta(verdict, marginMin) {
         gif: "/assets/missed_red_transparent.gif",
         cardClass: "sg-verdict-missed",
         pillClass: "sg-pill-missed",
-        title: "Missed — take a backup",
-        banner: "Connection is unlikely to hold. Check the backup trains below right away.",
+        pillLabel: reason?.code === "cancelled" ? "CANCELLED" : "MISSED",
+        title: reason?.code === "cancelled" ? "Train cancelled — take a backup" : "Missed — take a backup",
+        banner: reasonBanner || "Connection is unlikely to hold. Check the backup trains below right away.",
       };
     case "AT_RISK":
       return {
@@ -156,8 +279,9 @@ function getVerdictMeta(verdict, marginMin) {
         gif: "/assets/missed_red_transparent.gif",
         cardClass: "sg-verdict-missed",
         pillClass: "sg-pill-missed",
+        pillLabel: "AT RISK",
         title: "At Risk — high miss chance",
-        banner: "High risk of missing your second train. Keep a backup train ready.",
+        banner: reasonBanner || "High risk of missing your second train. Keep a backup train ready.",
       };
     case "LOW_CONFIDENCE_STALE":
       return {
@@ -165,21 +289,49 @@ function getVerdictMeta(verdict, marginMin) {
         gif: "/assets/rushing_pink_transparent.gif",
         cardClass: "sg-verdict-doubt",
         pillClass: "sg-pill-doubt",
-        title: "Doubtful — stale live feed",
-        banner: "Live telemetry is stale or incomplete. Re-check shortly before deciding.",
+        pillLabel: "STALE FEED",
+        title: "Waiting for live update",
+        banner:
+          reasonBanner ||
+          (ageMin != null
+            ? `Last live update is ${ageMin} min old — re-check shortly.`
+            : "Live update age unknown — re-check shortly."),
       };
     case "WATCH":
     default:
+      if (!leg2Departed && score >= 90 && m >= 25) {
+        const noLive = reason?.code === "no_live_data" || conf < 0.65;
+        return {
+          kind: "safe",
+          gif: "/assets/safe_green_transparent.gif",
+          cardClass: "sg-verdict-safe",
+          pillClass: "sg-pill-safe",
+          pillLabel: reason?.code === "service_exception" ? "ALERT" : noLive ? "EARLY · SAFE" : "WATCH",
+          title:
+            reason?.code === "service_exception"
+              ? "Looks safe — service alert"
+              : noLive
+              ? "Looks safe — awaiting live tracking"
+              : "Looks good — keep watching",
+          banner:
+            reasonBanner ||
+            (noLive
+              ? `~${m} min to spare (scheduled). ${train1Label} live status isn't ready yet.`
+              : `~${m} min to spare. Live status is still updating — re-check closer to arrival.`),
+        };
+      }
       return {
         kind: "doubt",
         gif: "/assets/rushing_pink_transparent.gif",
         cardClass: "sg-verdict-doubt",
         pillClass: "sg-pill-doubt",
+        pillLabel: "WATCH",
         title: "Tight — keep moving",
         banner:
-          m >= 0
+          reasonBanner ||
+          (m >= 0
             ? `Tight. Only ${m} min to spare at transfer. Be ready to move fast.`
-            : "Tight / uncertain connection. Monitor live delay and backup options.",
+            : "Tight / uncertain connection. Monitor live delay and backup options."),
       };
   }
 }
@@ -312,7 +464,7 @@ function VerdictAnimation({ kind }) {
   );
 }
 
-export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
+export default function CheckStatus({ onBackHome, onHowItWorks, lang = "en", onLangChange }) {
   const t = COPY[lang] || COPY.en;
   const [form, setForm] = useState(INITIAL_FORM);
   const autoplay = useRef(null);
@@ -325,6 +477,15 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
   const [notice, setNotice] = useState("");
   const [result, setResult] = useState(null);
   const [alertSaved, setAlertSaved] = useState(false);
+  const [alertModalOpen, setAlertModalOpen] = useState(false);
+  const [alertEmail, setAlertEmail] = useState("");
+  const [alertNotifyRisk, setAlertNotifyRisk] = useState(false);
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [alertError, setAlertError] = useState("");
+  const [activeWatch, setActiveWatch] = useState(null);
+  const [fogSim, setFogSim] = useState(false);
+  const [hiwOpen, setHiwOpen] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   const onChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -341,8 +502,21 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
     setNotice("");
     setAlertSaved(false);
     try {
-      const data = await scoreByManualSix(captured ?? form);
+      const targetForm = captured ?? form;
+      const data = await scoreByManualSix(targetForm);
       setResult(data);
+      if (activeWatch?.email && !captured) {
+        refreshWatch(targetForm, activeWatch.email)
+          .then((w) => {
+            if (w?.active) {
+              setActiveWatch((prev) => (prev ? { ...prev, ...w } : prev));
+            } else {
+              setActiveWatch(null);
+              setAlertSaved(false);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       autoplay.current?.close().catch(() => {});
       autoplay.current = null;
@@ -354,56 +528,96 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
   };
 
   const loadPreset = (preset) => {
-    const sampleDate = getDefaultSampleDateIST();
     setNotice("");
     setResult(null);
-    if (preset === "nzm_ndls") {
-      setForm({
-        train1: "12192",
-        train2: "22477",
-        train1_dest: "NZM",
-        train2_start: "NDLS",
-        train1_start_date: sampleDate,
-        train2_start_date: sampleDate,
-        transfer_mode: "auto",
-      });
-    } else if (preset === "same_station") {
-      setForm({
-        train1: "12279",
-        train2: "12430",
-        train1_dest: "NZM",
-        train2_start: "NDLS",
-        train1_start_date: sampleDate,
-        train2_start_date: sampleDate,
-        transfer_mode: "auto",
-      });
+    setActiveWatch(null);
+    setAlertSaved(false);
+    setForm(getPresetForm(preset));
+  };
+
+  const handleSubscribeAlert = async (e) => {
+    e.preventDefault();
+    const email = alertEmail.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      setAlertError("Please enter a valid email address.");
+      return;
+    }
+    setAlertBusy(true);
+    setAlertError("");
+    try {
+      const w = await createWatch(form, email, { notifyOnRisk: alertNotifyRisk });
+      setActiveWatch({ ...w, email });
+      setAlertSaved(true);
+      setAlertModalOpen(false);
+    } catch (err) {
+      setAlertError(err?.message || "Could not create alert. Please try again.");
+    } finally {
+      setAlertBusy(false);
     }
   };
 
-  const bd = result?.breakdown || {};
-  const vmeta = result ? getVerdictMeta(result.verdict, result.margin_min) : null;
-  const transfer = result?.transfer;
-  const fallbacks = result?.fallbacks || [];
-  const arrBackups = result?.arr_backups || [];
+  const handleStopAlert = async () => {
+    if (!activeWatch?.email) return;
+    setAlertBusy(true);
+    setAlertError("");
+    try {
+      await deleteWatch(form, activeWatch.email);
+      setActiveWatch(null);
+      setAlertSaved(false);
+    } catch (err) {
+      setAlertError(err?.message || "Could not stop alert.");
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
+  const displayResult = fogSim && result ? simulateDenseFog(result) : result;
+  const bd = displayResult?.breakdown || {};
+  const vmeta = displayResult ? getVerdictMeta(displayResult.verdict, displayResult.margin_min, displayResult) : null;
+  const transfer = displayResult?.transfer;
+  const fallbacks = displayResult?.fallbacks || [];
+  const arrBackups = displayResult?.arr_backups || [];
   const allBackups = [...fallbacks, ...arrBackups].filter((b) => (b.probability ?? 0) >= 0.4);
 
   const leg1Delay =
-    result?.leg1?.live_delay_min != null
-      ? Math.round(result.leg1.live_delay_min)
-      : Math.round(result?.leg1?.typical_delay_min || 0);
+    displayResult?.leg1?.live_delay_min != null
+      ? Math.round(displayResult.leg1.live_delay_min)
+      : Math.round(displayResult?.leg1?.typical_delay_min || 0);
   const leg2Delay =
-    result?.leg2?.live_delay_min != null
-      ? Math.round(result.leg2.live_delay_min)
-      : Math.round(result?.leg2?.typical_delay_min || 0);
+    displayResult?.leg2?.live_delay_min != null
+      ? Math.round(displayResult.leg2.live_delay_min)
+      : Math.round(displayResult?.leg2?.typical_delay_min || 0);
 
-  const etaP50 = result?.leg1?.eta_p50;
-  const predDep = result?.leg2?.predicted_departure || result?.leg2?.scheduled_departure;
+  const etaP50 = displayResult?.leg1?.eta_p50;
+  const predDep = displayResult?.leg2?.predicted_departure || displayResult?.leg2?.scheduled_departure;
   const transferLeftMin =
-    etaP50 && predDep ? Math.round((new Date(predDep) - new Date(etaP50)) / 60000) : Math.round(result?.gap_min || 0);
-  const neededMin = Math.round(bd.required_transfer_min || result?.walk_min || 0);
-  const confPct = Math.round((result?.confidence || 0) * 100);
+    etaP50 && predDep ? Math.round((new Date(predDep) - new Date(etaP50)) / 60000) : Math.round(displayResult?.gap_min || 0);
+  const neededMin = Math.round(bd.required_transfer_min || displayResult?.walk_min || 0);
+  const confPct = Math.round((displayResult?.confidence || 0) * 100);
   const confWord = confPct >= 85 ? "High" : confPct >= 60 ? "Medium" : "Low";
-  const marginRound = Math.round(result?.margin_min || 0);
+  const marginRound = Math.round(displayResult?.margin_min || 0);
+
+  const handleShareStatus = async () => {
+    if (!displayResult) return;
+    const loc = displayResult.same_station
+      ? displayResult.arr_station
+      : `${displayResult.arr_station} -> ${displayResult.dep_station}`;
+    const bestFb = allBackups[0];
+    const lines = [
+      `SaveGap${fogSim ? " (Fog Simulation)" : ""}: ${displayResult.leg1?.train_no} -> ${displayResult.leg2?.train_no} (${loc})`,
+      `Status: ${vmeta.pillLabel || displayResult.verdict} (${displayResult.score}% chance, ${marginRound >= 0 ? `+${marginRound}` : marginRound} min spare) · ETA ${fmtTimeIST(displayResult.leg1?.eta_p50)} -> Dep ${fmtTimeIST(displayResult.leg2?.scheduled_departure)} IST`,
+      bestFb
+        ? `Best backup: ${bestFb.train_no} ${bestFb.name || ""} at ${fmtTimeIST(bestFb.departure)} IST`
+        : `Transfer mode: ${modeDisplay(transfer?.recommended_mode)}`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2500);
+    } catch {
+      setNotice(lines.join(" | "));
+    }
+  };
 
   const userWarnings = (result?.warnings || []).filter(
     (w) => !w.startsWith("date_adjustment=")
@@ -416,9 +630,49 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
         <button type="button" className="sg-brand-btn" onClick={onBackHome}>
           <img src="/assets/logo.png" alt="SaveGap logo" className="sg-logo" />
         </button>
+
+        {result && (
+          <div className="sg-nav-center">
+            <VoiceControls
+              key={lang}
+              lang={lang}
+              result={displayResult}
+              autoplay={autoplay}
+              disabled={loading}
+              onBusy={setVoiceBusy}
+            />
+            <button
+              type="button"
+              className={`sg-alert-nav-btn${activeWatch ? " is-active" : ""}`}
+              disabled={alertBusy}
+              onClick={() => {
+                setAlertError("");
+                if (activeWatch) {
+                  handleStopAlert();
+                } else {
+                  setAlertModalOpen(true);
+                }
+              }}
+            >
+              {activeWatch ? "Alert active ✓ (Stop)" : "Get live alert"}
+            </button>
+          </div>
+        )}
+
         <div className="sg-nav-actions">
+          <button type="button" className="sg-btn-outline" onClick={onHowItWorks}>
+            {lang === "hi" ? "यह कैसे काम करता है" : "How it works"}
+          </button>
           {result && (
-            <button type="button" className="sg-btn-outline" disabled={voiceBusy || loading} onClick={() => setResult(null)}>
+            <button
+              type="button"
+              className="sg-btn-outline"
+              disabled={voiceBusy || loading}
+              onClick={() => {
+                setFogSim(false);
+                setResult(null);
+              }}
+            >
               {t.editConnection}
             </button>
           )}
@@ -449,6 +703,7 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
             lang={lang}
             disabled={loading}
             onBusy={setVoiceBusy}
+            onPartial={(partial) => setForm((prev) => ({ ...prev, ...partial }))}
             onComplete={(values, context) => {
               const captured = { ...form, ...values };
               setForm(captured);
@@ -457,116 +712,115 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
             }}
           />
           <fieldset className="sg-voice-fields" disabled={voiceBusy || loading}>
-          <div className="sg-preset-bar">
-            <button type="button" className="sg-preset-chip" onClick={() => loadPreset("nzm_ndls")}>
-              {t.sample1}
-            </button>
-            <button type="button" className="sg-preset-chip" onClick={() => loadPreset("same_station")}>
-              {t.sample2}
-            </button>
-          </div>
-
-          <section className="sg-form-card">
-            <form onSubmit={runCheck}>
-              <div className="sg-two-col">
-                <div className="sg-leg-input-box">
-                  <div className="sg-leg-badge-row">
-                    <span className="sg-step-dot sg-step-green">1</span>
-                    <strong>{t.train1}</strong>
-                  </div>
-                  <label className="sg-label">
-                    {t.train1No}
-                    <input
-                      className="sg-input"
-                      name="train1"
-                      value={form.train1}
-                      onChange={onChange}
-                      placeholder={t.train1NoPh}
-                      required
-                    />
-                  </label>
-                  <label className="sg-label">
-                    {t.train1Drop}
-                    <input
-                      className="sg-input"
-                      name="train1_dest"
-                      value={form.train1_dest}
-                      onChange={onChange}
-                      placeholder={t.train1DropPh}
-                      required
-                    />
-                  </label>
-                  <label className="sg-label">
-                    {t.train1Date}
-                    <input
-                      type="date"
-                      className="sg-input"
-                      name="train1_start_date"
-                      value={form.train1_start_date}
-                      onChange={onChange}
-                      required
-                    />
-                  </label>
-                </div>
-
-                <div className="sg-leg-input-box">
-                  <div className="sg-leg-badge-row">
-                    <span className="sg-step-dot sg-step-green">2</span>
-                    <strong>{t.train2}</strong>
-                  </div>
-                  <label className="sg-label">
-                    {t.train2No}
-                    <input
-                      className="sg-input"
-                      name="train2"
-                      value={form.train2}
-                      onChange={onChange}
-                      placeholder={t.train2NoPh}
-                      required
-                    />
-                  </label>
-                  <label className="sg-label">
-                    {t.train2Pickup}
-                    <input
-                      className="sg-input"
-                      name="train2_start"
-                      value={form.train2_start}
-                      onChange={onChange}
-                      placeholder={t.train2PickupPh}
-                      required
-                    />
-                  </label>
-                  <label className="sg-label">
-                    {t.train2Date}
-                    <input
-                      type="date"
-                      className="sg-input"
-                      name="train2_start_date"
-                      value={form.train2_start_date}
-                      onChange={onChange}
-                      required
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <button type="submit" className="sg-btn-navy sg-submit-btn" disabled={loading}>
-                {loading ? t.checking : t.checkBtn}
+            <div className="sg-preset-bar">
+              <button type="button" className="sg-preset-chip" onClick={() => loadPreset("morning")}>
+                {t.sample1}
               </button>
-              <div className="sg-form-footnote">{t.footnote}</div>
-            </form>
+              <button type="button" className="sg-preset-chip" onClick={() => loadPreset("evening")}>
+                {t.sample2}
+              </button>
+            </div>
 
-            {notice && (
-              <div className="sg-notice-card" role="status">
-                <strong>{t.messagePrefix}</strong> {notice}
-              </div>
-            )}
-          </section>
+            <section className="sg-form-card">
+              <form onSubmit={runCheck}>
+                <div className="sg-two-col">
+                  <div className="sg-leg-input-box">
+                    <div className="sg-leg-badge-row">
+                      <span className="sg-step-dot sg-step-green">1</span>
+                      <strong>{t.train1}</strong>
+                    </div>
+                    <label className="sg-label">
+                      {t.train1No}
+                      <input
+                        className="sg-input"
+                        name="train1"
+                        value={form.train1}
+                        onChange={onChange}
+                        placeholder={t.train1NoPh}
+                        required
+                      />
+                    </label>
+                    <label className="sg-label">
+                      {t.train1Drop}
+                      <input
+                        className="sg-input"
+                        name="train1_dest"
+                        value={form.train1_dest}
+                        onChange={onChange}
+                        placeholder={t.train1DropPh}
+                        required
+                      />
+                    </label>
+                    <label className="sg-label">
+                      {t.train1Date}
+                      <input
+                        type="date"
+                        className="sg-input"
+                        name="train1_start_date"
+                        value={form.train1_start_date}
+                        onChange={onChange}
+                        required
+                      />
+                    </label>
+                  </div>
+
+                  <div className="sg-leg-input-box">
+                    <div className="sg-leg-badge-row">
+                      <span className="sg-step-dot sg-step-green">2</span>
+                      <strong>{t.train2}</strong>
+                    </div>
+                    <label className="sg-label">
+                      {t.train2No}
+                      <input
+                        className="sg-input"
+                        name="train2"
+                        value={form.train2}
+                        onChange={onChange}
+                        placeholder={t.train2NoPh}
+                        required
+                      />
+                    </label>
+                    <label className="sg-label">
+                      {t.train2Pickup}
+                      <input
+                        className="sg-input"
+                        name="train2_start"
+                        value={form.train2_start}
+                        onChange={onChange}
+                        placeholder={t.train2PickupPh}
+                        required
+                      />
+                    </label>
+                    <label className="sg-label">
+                      {t.train2Date}
+                      <input
+                        type="date"
+                        className="sg-input"
+                        name="train2_start_date"
+                        value={form.train2_start_date}
+                        onChange={onChange}
+                        required
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <button type="submit" className="sg-btn-navy sg-submit-btn" disabled={loading}>
+                  {loading ? t.checking : t.checkBtn}
+                </button>
+                <div className="sg-form-footnote">{t.footnote}</div>
+              </form>
+
+              {notice && (
+                <div className="sg-notice-card" role="status">
+                  <strong>{t.messagePrefix}</strong> {notice}
+                </div>
+              )}
+            </section>
           </fieldset>
         </main>
       ) : (
         <main className="sg-result-wrap">
-          <VoiceControls key={lang} lang={lang} result={result} autoplay={autoplay} disabled={loading} onBusy={setVoiceBusy} />
           {/* Route Timeline Header */}
           <section className="sg-card sg-timeline-card">
             <div className="sg-timeline-top">
@@ -575,7 +829,17 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
                   ? `Change at ${result.arr_station}`
                   : `Change at ${result.arr_station} → ${result.dep_station} (${result.inter_station_km} km)`}
               </span>
-              <span className={`sg-status-pill ${vmeta.pillClass}`}>{result.verdict}</span>
+              <div className="sg-timeline-badges">
+                <button
+                  type="button"
+                  className={`sg-fog-toggle${fogSim ? " is-on" : ""}`}
+                  onClick={() => setFogSim((v) => !v)}
+                >
+                  {fogSim ? "Exit fog sim (100 m)" : "Simulate dense fog (100 m)"}
+                </button>
+                {fogSim && <span className="sg-sim-badge">SIMULATION</span>}
+                <span className={`sg-status-pill ${vmeta.pillClass}`}>{vmeta.pillLabel || displayResult.verdict}</span>
+              </div>
             </div>
 
             <div className="sg-route-line">
@@ -593,7 +857,7 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
                   {result.same_station ? result.arr_station : `${result.arr_station} → ${result.dep_station}`}
                 </strong>
                 <span>
-                  {fmtTimeIST(result.leg1?.eta_p50)} → {fmtTimeIST(result.leg2?.scheduled_departure)}
+                  {fmtTimeIST(displayResult.leg1?.eta_p50)} → {fmtTimeIST(displayResult.leg2?.scheduled_departure)}
                 </span>
               </div>
               <div className="sg-route-arc">
@@ -629,18 +893,21 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
                   <div className="sg-muted-sm">Train 1 · {result.leg1?.train_no}</div>
                   <div className="sg-train-name">{result.leg1?.name}</div>
                   <div className="sg-train-time">
-                    <span className="sg-big-time">{fmtTimeIST(result.leg1?.eta_p50)}</span>
+                    <span className="sg-big-time">{fmtTimeIST(displayResult.leg1?.eta_p50)}</span>
                     {leg1Delay > 0 && (
-                      <span className="sg-strike-time">{fmtTimeIST(result.leg1?.scheduled_arrival)}</span>
+                      <span className="sg-strike-time">{fmtTimeIST(displayResult.leg1?.scheduled_arrival)}</span>
                     )}
                   </div>
                   <div className="sg-train-meta">
-                    Arrives {fmtDateIST(result.leg1?.eta_p50)}
-                    {result.leg1?.platform ? ` · Platform ${result.leg1.platform}` : ""}
+                    Arrives {fmtDateIST(displayResult.leg1?.eta_p50)}
+                    {displayResult.leg1?.platform ? ` · Platform ${displayResult.leg1.platform}` : ""}
                   </div>
                   <div className={leg1Delay > 0 ? "sg-text-danger" : "sg-text-ok"}>
                     {leg1Delay > 0 ? `${leg1Delay} min late` : "On time"}
                     {result.leg1?.delay_source ? ` (${result.leg1.delay_source})` : ""}
+                    {!result.leg1?.observed && result.last_seen_age_sec != null
+                      ? ` · ${fmtAgeLabel(result.last_seen_age_sec)}`
+                      : ""}
                   </div>
                 </div>
 
@@ -666,7 +933,7 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
 
               <div className="sg-stat-row">
                 <div className="sg-stat">
-                  <strong>{result.score}%</strong>
+                  <strong>{displayResult.score}%</strong>
                   <span>Catch chance</span>
                 </div>
                 <div className="sg-stat">
@@ -827,9 +1094,9 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
             <button
               type="button"
               className="sg-btn-outline-lg"
-              onClick={() => setAlertSaved(true)}
+              onClick={handleShareStatus}
             >
-              {alertSaved ? "Marked on this page ✓" : "Alert Me"}
+              {copiedShare ? "Copied ✓" : "Share status"}
             </button>
             <button
               type="button"
@@ -840,10 +1107,63 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
               {loading ? "Re-checking..." : "Re-check"}
             </button>
           </div>
-          {alertSaved && (
+          {alertSaved && activeWatch && (
             <div className="sg-notice-card" style={{ marginTop: 12 }}>
-              This mark stays on this page only. No notifications are sent. Snapshot taken at {fmtDateTimeIST(result.evaluated_at)}. Tap <strong>Re-check</strong>{" "}
-              anytime for fresh RailRadar delays.
+              Watching for <strong>{activeWatch.email}</strong>.
+              {activeWatch.subscription_status === "pending_confirmation" && (
+                <> Check your inbox to confirm email alerts.</>
+              )}{" "}
+              Last checked {fmtDateTimeIST(activeWatch.evaluated_at || result.evaluated_at)}
+              {activeWatch.poll_interval_sec
+                ? ` · Next check in ~${Math.max(1, Math.round(activeWatch.poll_interval_sec / 60))} min.`
+                : "."}
+            </div>
+          )}
+          {alertModalOpen && (
+            <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sg-alert-title">
+              <div className="sg-modal-card">
+                <h3 id="sg-alert-title" className="sg-modal-title">Get alerted if you might miss</h3>
+                <p className="sg-muted-sm">
+                  Enter your email. SaveGap checks this connection automatically and sends one alert if it becomes{" "}
+                  <strong>MISSED</strong> (then stops tracking).
+                </p>
+                <form onSubmit={handleSubscribeAlert} className="sg-modal-form">
+                  <label className="sg-label" htmlFor="sg-alert-email">Email address</label>
+                  <input
+                    id="sg-alert-email"
+                    type="email"
+                    required
+                    autoFocus
+                    className="sg-input"
+                    placeholder="you@example.com"
+                    value={alertEmail}
+                    onChange={(e) => setAlertEmail(e.target.value)}
+                  />
+                  <label className="sg-modal-check">
+                    <input
+                      type="checkbox"
+                      checked={alertNotifyRisk}
+                      onChange={(e) => setAlertNotifyRisk(e.target.checked)}
+                    />
+                    <span>Also alert me once if status becomes At Risk</span>
+                  </label>
+                  {alertError && <div className="sg-text-danger sg-modal-err">{alertError}</div>}
+                  <div className="sg-modal-actions">
+                    <button
+                      type="button"
+                      className="sg-btn-outline"
+                      disabled={alertBusy}
+                      onClick={() => setAlertModalOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="sg-btn-navy" disabled={alertBusy}>
+                      {alertBusy ? "Saving..." : "Start alerts"}
+                    </button>
+                  </div>
+                </form>
+                <div className="sg-form-footnote">First-time emails receive one AWS confirmation link.</div>
+              </div>
             </div>
           )}
         </main>

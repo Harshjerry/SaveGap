@@ -53,6 +53,78 @@ function toFriendlyMessage(rawMsg, status) {
  * Score a train connection using 6 manual parameters via AWS Lambda.
  * Always resolves cleanly or throws an Error with a user-friendly message.
  */
+function resolveWatchUrl(overrideUrl) {
+  if (overrideUrl) return overrideUrl;
+  let viteWatch;
+  try {
+    viteWatch = import.meta.env.VITE_WATCH_URL;
+  } catch {
+    viteWatch = undefined;
+  }
+  if (viteWatch) return viteWatch;
+  const scoreUrl = resolveScoreUrl();
+  return scoreUrl ? scoreUrl.replace(/\/score\/?$/, "/watch") : "";
+}
+
+function buildManualPayload(form) {
+  return {
+    train1: String(form.train1).trim(),
+    train2: String(form.train2).trim(),
+    train1_dest: String(form.train1_dest).trim().toUpperCase(),
+    train2_start: String(form.train2_start).trim().toUpperCase(),
+    train1_start_date: String(form.train1_start_date).trim(),
+    train2_start_date: String(form.train2_start_date).trim(),
+    ...(form.transfer_mode && form.transfer_mode !== "auto" ? { transfer_mode: form.transfer_mode } : {}),
+  };
+}
+
+export async function createWatch(form, email, { notifyOnRisk = false, url, signal } = {}) {
+  const endpoint = resolveWatchUrl(url);
+  if (!endpoint) throw new Error("Alert service URL is not configured.");
+  try {
+    const { data } = await api.post(
+      endpoint,
+      { ...buildManualPayload(form), email: String(email || "").trim(), notify_on_risk: Boolean(notifyOnRisk) },
+      { signal }
+    );
+    return data;
+  } catch (err) {
+    const serverMsg = err?.response?.data?.message || err?.response?.data?.error;
+    throw new Error(toFriendlyMessage(serverMsg || err?.message, err?.response?.status));
+  }
+}
+
+export async function deleteWatch(form, email, { url, signal } = {}) {
+  const endpoint = resolveWatchUrl(url);
+  if (!endpoint) throw new Error("Alert service URL is not configured.");
+  try {
+    const { data } = await api.delete(endpoint, {
+      data: { ...buildManualPayload(form), email: String(email || "").trim() },
+      signal,
+    });
+    return data;
+  } catch (err) {
+    const serverMsg = err?.response?.data?.message || err?.response?.data?.error;
+    throw new Error(toFriendlyMessage(serverMsg || err?.message, err?.response?.status));
+  }
+}
+
+export async function refreshWatch(form, email, { url, signal } = {}) {
+  const endpoint = resolveWatchUrl(url);
+  if (!endpoint) throw new Error("Alert service URL is not configured.");
+  try {
+    const { data } = await api.post(
+      `${endpoint}/refresh`,
+      { ...buildManualPayload(form), email: String(email || "").trim() },
+      { signal }
+    );
+    return data;
+  } catch (err) {
+    const serverMsg = err?.response?.data?.message || err?.response?.data?.error;
+    throw new Error(toFriendlyMessage(serverMsg || err?.message, err?.response?.status));
+  }
+}
+
 export async function scoreByManualSix(
   {
     train1,
