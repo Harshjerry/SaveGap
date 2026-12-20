@@ -313,6 +313,140 @@ def fetch_leg2(key, leg2, station, date, leg1_arr, auth=None):
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
+def stop_day_offset(stop, kind="arrival"):
+    """Return 0-based timetable day offset from train origin startDate."""
+    if not isinstance(stop, dict):
+        return 0
+    key = "arrivalDay" if kind == "arrival" else "departureDay"
+    raw = stop.get(key) or stop.get("day") or 1
+    try:
+        return max(int(raw) - 1, 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def is_valid_run_day(d_doc, start_date_str):
+    run_days = [str(x).lower() for x in ((d_doc or {}).get("train") or {}).get("runDays") or []]
+    if not run_days or not start_date_str:
+        return True
+    try:
+        wd = DAYS[Date.fromisoformat(str(start_date_str)[:10]).weekday()]
+    except ValueError:
+        return True
+    return wd in run_days
+
+
+def _fetch_run_for_date(key, train_no, orig_doc, target_date, auth):
+    if orig_doc and str(orig_doc.get("startDate") or "")[:10] == str(target_date)[:10]:
+        return orig_doc
+    p = dict(haltsOnly=True, includeCoordinates=True, authoritative=True if auth else None)
+    return rr(f"/trains/{train_no}/live", key, date=str(target_date)[:10], **p)
+
+
+def resolve_connection_dates(key, leg1, leg2, arr_st, dep_st, d1, d2, leg1_date, leg2_date,
+                             max_gap_hr, auth, date_mode="auto"):
+    """Resolve leg1 arrival and leg2 departure timestamps across multi-day train offsets.
+    Returns (d1, i1, s1, s_arr, d2, i2, s2, s_dep, date_adjustment, date_notes)."""
+    if date_mode not in ("auto", "origin", "station"):
+        raise ApiError(f"invalid date_mode {date_mode!r}; expected 'auto', 'origin', or 'station'")
+
+    i1, s1 = find_stop_with_idx(d1, arr_st)
+    validate_stop("leg1", leg1, arr_st, s1, "arrival")
+    i2, s2 = find_stop_with_idx(d2, dep_st)
+    validate_stop("leg2", leg2, dep_st, s2, "departure")
+
+    off1 = stop_day_offset(s1, "arrival")
+    off2 = stop_day_offset(s2, "departure")
+    date_notes = []
+
+    if date_mode == "station":
+        orig1 = str(d1.get("startDate") or "")[:10]
+        orig2 = str(d2.get("startDate") or "")[:10]
+        target1 = (Date.fromisoformat(str(leg1_date)[:10]) - timedelta(days=off1)).isoformat() if leg1_date else orig1
+        target2 = (Date.fromisoformat(str(leg2_date)[:10]) - timedelta(days=off2)).isoformat() if leg2_date else orig2
+        adj = None
+        if target1 and target1 != orig1:
+            d1 = _fetch_run_for_date(key, leg1, d1, target1, auth)
+            i1, s1 = find_stop_with_idx(d1, arr_st)
+            validate_stop("leg1", leg1, arr_st, s1, "arrival")
+            adj = "origin_offset_applied"
+        if target2 and target2 != orig2:
+            d2 = _fetch_run_for_date(key, leg2, d2, target2, auth)
+            i2, s2 = find_stop_with_idx(d2, dep_st)
+            validate_stop("leg2", leg2, dep_st, s2, "departure")
+            adj = "origin_offset_applied"
+        s_arr = de.parse_ts(s1["scheduledArrival"])
+        s_dep = de.parse_ts(s2["scheduledDeparture"])
+        if adj:
+            date_notes.append(
+                f"date_adjustment=origin_offset_applied: normalized station dates to origin start dates "
+                f"({d1.get('startDate')}, {d2.get('startDate')})"
+            )
+        if s_dep < s_arr:
+            raise ApiError("leg2 is scheduled to leave before leg1 arrives; check the dates")
+        return d1, i1, s1, s_arr, d2, i2, s2, s_dep, adj, date_notes
+
+    s_arr = de.parse_ts(s1["scheduledArrival"])
+    s_dep = de.parse_ts(s2["scheduledDeparture"])
+    if s_dep >= s_arr:
+        return d1, i1, s1, s_arr, d2, i2, s2, s_dep, None, date_notes
+
+    # Attempt deterministic date-offset alignment before failing.
+    d1_str = str(leg1_date or d1.get("startDate") or "")[:10]
+    d2_str = str(leg2_date or d2.get("startDate") or "")[:10]
+    candidates = []
+    if date_mode == "auto" and (off1 > 0 or off2 > 0) and d1_str and d2_str:
+        c1 = (Date.fromisoformat(d1_str) - timedelta(days=off1)).isoformat()
+        c2 = (Date.fromisoformat(d2_str) - timedelta(days=off2)).isoformat()
+        candidates.append(("origin_offset_applied", c1, c2))
+    if d1_str and d2_str:
+        c2_next = (Date.fromisoformat(d2_str) + timedelta(days=1)).isoformat()
+        candidates.append(("leg2_rolled_next_day", d1_str, c2_next))
+    if date_mode == "auto" and (off1 > 0 or off2 > 0) and d1_str and d2_str:
+        c1 = (Date.fromisoformat(d1_str) - timedelta(days=off1)).isoformat()
+        c2_next = (Date.fromisoformat(d2_str) - timedelta(days=off2) + timedelta(days=1)).isoformat()
+        candidates.append(("origin_offset_applied", c1, c2_next))
+
+    too_far_gap = None
+    for tag, cand1, cand2 in candidates:
+        if not is_valid_run_day(d1, cand1) or not is_valid_run_day(d2, cand2):
+            continue
+        try:
+            nd1 = _fetch_run_for_date(key, leg1, d1, cand1, auth)
+            nd2 = _fetch_run_for_date(key, leg2, d2, cand2, auth)
+        except ApiError:
+            continue
+        ni1, ns1 = find_stop_with_idx(nd1, arr_st)
+        ni2, ns2 = find_stop_with_idx(nd2, dep_st)
+        if not is_valid_halt(ns1, "arrival") or not is_valid_halt(ns2, "departure"):
+            continue
+        ns_arr = de.parse_ts(ns1["scheduledArrival"])
+        ns_dep = de.parse_ts(ns2["scheduledDeparture"])
+        if ns_dep < ns_arr:
+            continue
+        gap_hr = de.minutes_between(ns_arr, ns_dep) / 60.0
+        if gap_hr <= max_gap_hr:
+            if tag == "origin_offset_applied":
+                date_notes.append(
+                    f"date_adjustment=origin_offset_applied: adjusted multi-day train dates "
+                    f"({d1_str}->{cand1}, {d2_str}->{cand2}) using timetable day offsets ({off1}d, {off2}d)"
+                )
+            else:
+                date_notes.append(
+                    f"date_adjustment=leg2_rolled_next_day: rolled leg2 origin date {d2_str} -> {cand2} "
+                    f"(+1 day, gap {gap_hr:.1f} h)"
+                )
+            return nd1, ni1, ns1, ns_arr, nd2, ni2, ns2, ns_dep, tag, date_notes
+        too_far_gap = gap_hr
+
+    if too_far_gap is not None:
+        raise ApiError(
+            f"leg2 is scheduled to leave before leg1 arrives on {d2_str}, and the next run is "
+            f"{too_far_gap:.1f} h later (exceeds max_gap_hr={max_gap_hr:g} h); check the dates"
+        )
+    raise ApiError("leg2 is scheduled to leave before leg1 arrives; check the dates")
+
+
 def check_pair(d1, d2, leg1, leg2, arr_station, dep_station, i1, i2, s_arr, s_dep, min_need,
                origin, dest, strict=True):
     errs, warns = [], []
@@ -1054,19 +1188,20 @@ def fetch_backups(key, board_station, dest, leg2_no, s_arr, A, earliest, latest,
             found.append(item)
         day += timedelta(days=1)
     good = sorted((c for c in found if c["probability"] >= 0.7), key=lambda c: c["_k"])
-    rest = sorted((c for c in found if c["probability"] < 0.7), key=lambda c: -c["probability"])
+    tight = sorted((c for c in found if 0.4 <= c["probability"] < 0.7), key=lambda c: (-c["probability"], c["_k"]))
     out = []
-    for c in (good + rest)[:3]:
+    for c in (good + tight)[:3]:
         c = {k: v for k, v in c.items() if k != "_k"}
-        c["feasibility"] = "comfortable" if c["probability"] >= 0.9 else "tight" if c["probability"] >= 0.7 else "unlikely"
+        c["feasibility"] = "comfortable" if c["probability"] >= 0.9 else "tight" if c["probability"] >= 0.7 else "possible"
         out.append(c)
     return out, meta
 
 
 # ================================================================ pipeline
 def live_connection_score(leg1, leg2, station=None, *, arr_station=None, dep_station=None,
-                          dest=None, leg1_date=None, leg2_date=None, api_key=None, maps_key=None,
-                          geoapify_key=None, transfer_min=10.0, variance_min=3.0,
+                          dest=None, leg1_date=None, leg2_date=None, date_mode="auto",
+                          api_key=None, maps_key=None, geoapify_key=None,
+                          transfer_min=10.0, variance_min=3.0,
                           max_transfer_km=MAX_TRANSFER_KM, transfer_mode="auto", transfer_config=None,
                           check_arr_backups=False, sample_days=0, max_gap_hr=12.0, origin=None, strict=True,
                           past_runs=None, past_runs2=None, history1=None, history2=None,
@@ -1090,9 +1225,6 @@ def live_connection_score(leg1, leg2, station=None, *, arr_station=None, dep_sta
             f1 = ex.submit(fetch_leg1, key, leg1, arr_st, leg1_date, now, auth)
             f2 = ex.submit(fetch_leg2, key, leg2, dep_st, leg2_date, now, auth)
             d1, d2 = f1.result(), f2.result()
-        i1, s1 = find_stop_with_idx(d1, arr_st)
-        validate_stop("leg1", leg1, arr_st, s1, "arrival")
-        s_arr = de.parse_ts(s1["scheduledArrival"])
     else:
         d1 = fetch_leg1(key, leg1, arr_st, leg1_date, now, auth)
         i1, s1 = find_stop_with_idx(d1, arr_st)
@@ -1100,15 +1232,15 @@ def live_connection_score(leg1, leg2, station=None, *, arr_station=None, dep_sta
         s_arr = de.parse_ts(s1["scheduledArrival"])
         d2 = fetch_leg2(key, leg2, dep_st, None, s_arr, auth)
 
+    d1, i1, s1, s_arr, d2, i2, s2, s_dep, date_adjustment, date_notes = resolve_connection_dates(
+        key, leg1, leg2, arr_st, dep_st, d1, d2, leg1_date, leg2_date,
+        max_gap_hr, auth, date_mode=date_mode,
+    )
+    warnings += date_notes
     ex1, ex2 = exception_types(d1), exception_types(d2)
     if status_of(s1) == "departed" and not leg1_date:
         notes.append(f"leg1 run {d1.get('startDate')} already left {arr_st}; using its actual arrival "
                      "(pass --leg1-date / pin the run if you meant another day)")
-    i2, s2 = find_stop_with_idx(d2, dep_st)
-    validate_stop("leg2", leg2, dep_st, s2, "departure")
-    s_dep = de.parse_ts(s2["scheduledDeparture"])
-    if s_dep < s_arr:
-        raise ApiError("leg2 is scheduled to leave before leg1 arrives; check the dates")
     gap_hr = de.minutes_between(s_arr, s_dep) / 60.0
     if gap_hr > max_gap_hr:
         days = ",".join((d2.get("train") or {}).get("runDays") or []) or "unknown"
@@ -1342,10 +1474,11 @@ def live_connection_score(leg1, leg2, station=None, *, arr_station=None, dep_sta
         if verdict == de.SAFE:
             verdict = de.WATCH
 
-    # ---- backups
+    # ---- backups (search after leg1's predicted delayed arrival)
     A_model = res["model_a"]
-    earliest_bk = max(now, s_arr)
-    latest_bk = max(s_dep, s_arr) + timedelta(hours=MAX_BACKUP_WINDOW_HR)
+    e_arr_min = max(float(res["components"].get("expected_arrival_delay_min") or est_delay1 or 0.0), 0.0)
+    earliest_bk = max(now, s_arr + timedelta(minutes=e_arr_min))
+    latest_bk = max(s_dep, earliest_bk) + timedelta(hours=MAX_BACKUP_WINDOW_HR)
     bk_transfer_opt = res["transfer_chosen"] if (not same_station and res["recommended_mode"] in ("cab", "metro")) else None
     if not same_station and bk_transfer_opt is None:
         bk_transfer_opt = next((o for o in res["transfer_options"] if o.get("mode") == "cab" and o.get("available")), None)
@@ -1391,6 +1524,8 @@ def live_connection_score(leg1, leg2, station=None, *, arr_station=None, dep_sta
         "gap_min": round(gap_min, 1),
         "walk_min": res["walk_min"],
         "pin": {"leg1_date": d1.get("startDate"), "leg2_date": d2.get("startDate")},
+        "date_mode": date_mode,
+        "date_adjustment": date_adjustment,
         "leg1": {
             "train_no": str(leg1),
             "name": d1.get("trainName") or (d1.get("train") or {}).get("name") or str(leg1),
@@ -1470,15 +1605,27 @@ def resolve_pnr(pnr, key):
     if not isinstance(data, dict):
         raise ApiError(f"unexpected PNR response for {clean}")
     tr = data.get("train") or {}
+    journey = data.get("journey") or {}
     train_no = str(tr.get("number") or tr.get("trainNumber") or data.get("trainNumber") or "").strip()
     if not train_no:
         raise ApiError(f"PNR {clean} missing train number")
-    src_obj = data.get("boardingPoint") or tr.get("source") or {}
-    dst_obj = data.get("reservationUpto") or tr.get("destination") or {}
+
+    src_obj = (
+        tr.get("boardingPoint")
+        or data.get("boardingPoint")
+        or tr.get("source")
+        or {}
+    )
+    dst_obj = (
+        tr.get("reservationUpto")
+        or data.get("reservationUpto")
+        or tr.get("destination")
+        or {}
+    )
     origin = str(src_obj.get("code") or "").strip().upper() or None
     dest = str(dst_obj.get("code") or "").strip().upper() or None
 
-    raw_date = first(data, [
+    raw_date = first(journey, ["date", "journeyDate", "startDate", "departureDate"]) or first(data, [
         "dateOfJourney", "journeyDate", "boardingDate", "travelDate",
         "startDate", "departureDate", "doj",
     ])
@@ -1634,6 +1781,8 @@ def main():
     ap.add_argument("--dest", help="Leg-2 destination station (for backup search)")
     ap.add_argument("--leg1-date", help="Leg-1 run start date (YYYY-MM-DD)")
     ap.add_argument("--leg2-date", help="Leg-2 run start date (YYYY-MM-DD)")
+    ap.add_argument("--date-mode", choices=["auto", "origin", "station"], default="auto",
+                    help="Interpret leg1/leg2 dates as train origin dates, station dates, or auto-align")
     ap.add_argument("--transfer-min", type=float, default=10.0)
     ap.add_argument("--variance-min", type=float, default=3.0)
     ap.add_argument("--max-transfer-km", type=float, default=MAX_TRANSFER_KM)
@@ -1692,7 +1841,7 @@ def main():
         api_key=key,
         arr_station=arr_station, dep_station=dep_station,
         dest=dest, origin=origin,
-        leg1_date=leg1_date, leg2_date=leg2_date,
+        leg1_date=leg1_date, leg2_date=leg2_date, date_mode=args.date_mode,
         transfer_min=args.transfer_min, variance_min=args.variance_min,
         max_transfer_km=args.max_transfer_km, transfer_mode=args.transfer_mode,
         transfer_config=tcfg, check_arr_backups=args.check_arr_backups,

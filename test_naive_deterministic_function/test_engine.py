@@ -619,6 +619,109 @@ def test_cross_station_distance_threshold_enforced():
         assert "threshold is < 25 km" in str(e)
 
 
+def test_multiday_date_resolution_modes():
+    def run_18237_12230(date_mode):
+        l1_18 = {
+            "trainNumber": "18237", "trainName": "Chhattisgarh Exp",
+            "train": {"runDays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "source": {"code": "BSP"}},
+            "startDate": "2026-12-18", "isLive": True, "lastUpdatedAt": NOW.isoformat(),
+            "delayMinutes": 10, "exceptions": [], "status": "running",
+            "route": [stop("NZM", T(19, 50, 19), T(20, 5, 19), "upcoming", arrivalDay=2, departureDay=2,
+                           platform="2", lat=28.5889, lng=77.2535)],
+        }
+        l1_19 = {
+            "trainNumber": "18237", "trainName": "Chhattisgarh Exp",
+            "train": {"runDays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "source": {"code": "BSP"}},
+            "startDate": "2026-12-19", "isLive": True, "lastUpdatedAt": NOW.isoformat(),
+            "delayMinutes": 10, "exceptions": [], "status": "running",
+            "route": [stop("NZM", T(19, 50, 20), T(20, 5, 20), "upcoming", arrivalDay=2, departureDay=2,
+                           platform="2", lat=28.5889, lng=77.2535)],
+        }
+        l2_19 = {
+            "trainNumber": "12230", "trainName": "Lucknow Mail",
+            "train": {"runDays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "destination": {"code": "LKO"}},
+            "startDate": "2026-12-19", "isLive": True, "lastUpdatedAt": NOW.isoformat(),
+            "delayMinutes": 0, "exceptions": [], "status": "running",
+            "route": [stop("NDLS", None, T(22, 0, 19), "upcoming", departureDay=1, platform="12",
+                           lat=28.6428, lng=77.2191),
+                      stop("LKO", T(6, 55, 20), None, "upcoming")],
+        }
+        l2_20 = {
+            "trainNumber": "12230", "trainName": "Lucknow Mail",
+            "train": {"runDays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "destination": {"code": "LKO"}},
+            "startDate": "2026-12-20", "isLive": True, "lastUpdatedAt": NOW.isoformat(),
+            "delayMinutes": 0, "exceptions": [], "status": "running",
+            "route": [stop("NDLS", None, T(22, 0, 20), "upcoming", departureDay=1, platform="12",
+                           lat=28.6428, lng=77.2191),
+                      stop("LKO", T(6, 55, 21), None, "upcoming")],
+        }
+
+        def fake_rr(path, key, **p):
+            dt = p.get("date")
+            if path == "/trains/18237/live":
+                return l1_18 if dt == "2026-12-18" else l1_19
+            if path == "/trains/12230/live":
+                return l2_20 if dt == "2026-12-20" else l2_19
+            if path.endswith("/delay"):
+                return {"route": []}
+            if "/between/" in path:
+                return {"trains": []}
+            raise ls.ApiError("unexpected " + path)
+
+        ls.rr = fake_rr
+        ls.rr_post = lambda *a, **k: {"delays": [], "reliability": [], "exceptions": []}
+        ls.fetch_visibility = lambda *a, **k: {"visibility_m": 2500.0, "approach_min_visibility_m": 2500.0}
+        return ls.live_connection_score(
+            "18237", "12230", "NZM:NDLS", leg1_date="2026-12-19", leg2_date="2026-12-19",
+            date_mode=date_mode, api_key="x", maps_key="", geoapify_key="", now=NOW,
+        )
+
+    r_auto = run_18237_12230("auto")
+    assert r_auto["date_adjustment"] == "origin_offset_applied"
+    assert r_auto["pin"] == {"leg1_date": "2026-12-18", "leg2_date": "2026-12-19"}
+    assert any("origin_offset_applied" in w for w in r_auto["warnings"])
+
+    r_st = run_18237_12230("station")
+    assert r_st["date_adjustment"] == "origin_offset_applied"
+    assert r_st["pin"] == {"leg1_date": "2026-12-18", "leg2_date": "2026-12-19"}
+
+    r_orig = run_18237_12230("origin")
+    assert r_orig["date_adjustment"] == "leg2_rolled_next_day"
+    assert r_orig["pin"] == {"leg1_date": "2026-12-19", "leg2_date": "2026-12-20"}
+    assert any("leg2_rolled_next_day" in w for w in r_orig["warnings"])
+
+
+def test_multiday_impossible_pair_raises():
+    l1 = {
+        "trainNumber": "22469", "trainName": "Vande Bharat",
+        "train": {"runDays": ["tue", "wed", "thu", "fri", "sat", "sun"]},
+        "startDate": "2026-12-19", "isLive": True, "lastUpdatedAt": NOW.isoformat(),
+        "delayMinutes": 0, "exceptions": [], "status": "running",
+        "route": [stop("NZM", T(23, 10, 19), None, "upcoming", arrivalDay=1, lat=28.5889, lng=77.2535)],
+    }
+    l2_19 = {
+        "trainNumber": "12418", "trainName": "Prayagraj Exp",
+        "train": {"runDays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+        "startDate": "2026-12-19", "isLive": True, "lastUpdatedAt": NOW.isoformat(),
+        "delayMinutes": 0, "exceptions": [], "status": "running",
+        "route": [stop("NDLS", None, T(22, 15, 19), "upcoming", departureDay=1, lat=28.6428, lng=77.2191)],
+    }
+    l2_20 = {
+        "trainNumber": "12418", "trainName": "Prayagraj Exp",
+        "train": {"runDays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+        "startDate": "2026-12-20", "isLive": True, "lastUpdatedAt": NOW.isoformat(),
+        "delayMinutes": 0, "exceptions": [], "status": "running",
+        "route": [stop("NDLS", None, T(22, 15, 20), "upcoming", departureDay=1, lat=28.6428, lng=77.2191)],
+    }
+    ls.rr = lambda path, key, **p: l1 if "22469" in path else (l2_20 if p.get("date") == "2026-12-20" else l2_19)
+    try:
+        ls.live_connection_score("22469", "12418", "NZM:NDLS", leg1_date="2026-12-19", leg2_date="2026-12-19",
+                                 api_key="x", maps_key="", geoapify_key="", now=NOW)
+        assert False, "expected ApiError"
+    except ls.ApiError as e:
+        assert "exceeds max_gap_hr" in str(e) or "before leg1 arrives" in str(e)
+
+
 if __name__ == "__main__":
     import sys
     fails = 0
