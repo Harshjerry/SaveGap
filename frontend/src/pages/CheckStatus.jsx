@@ -1,4 +1,5 @@
-import { useState } from "react";
+import VoiceControls from "../components/VoiceControls";
+import { useEffect, useRef, useState } from "react";
 import { scoreByManualSix } from "../api/savegapClient";
 
 function todayIsoIST(offsetDays = 0) {
@@ -314,6 +315,12 @@ function VerdictAnimation({ kind }) {
 export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
   const t = COPY[lang] || COPY.en;
   const [form, setForm] = useState(INITIAL_FORM);
+  const autoplay = useRef(null);
+  useEffect(() => () => {
+    autoplay.current?.close().catch(() => {});
+    autoplay.current = null;
+  }, []);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [result, setResult] = useState(null);
@@ -327,15 +334,18 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
     }));
   };
 
-  const runCheck = async (e) => {
-    if (e) e.preventDefault();
+  const runCheck = async (e, captured) => {
+    e?.preventDefault();
+    if (loading || (voiceBusy && !captured)) return;
     setLoading(true);
     setNotice("");
     setAlertSaved(false);
     try {
-      const data = await scoreByManualSix(form);
+      const data = await scoreByManualSix(captured ?? form);
       setResult(data);
     } catch (err) {
+      autoplay.current?.close().catch(() => {});
+      autoplay.current = null;
       setResult(null);
       setNotice(err?.message || "Could not complete the connection check. Please verify your inputs.");
     } finally {
@@ -408,13 +418,14 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
         </button>
         <div className="sg-nav-actions">
           {result && (
-            <button type="button" className="sg-btn-outline" onClick={() => setResult(null)}>
+            <button type="button" className="sg-btn-outline" disabled={voiceBusy || loading} onClick={() => setResult(null)}>
               {t.editConnection}
             </button>
           )}
           <select
             className="sg-lang-select"
             aria-label="Language"
+            disabled={voiceBusy || loading}
             value={lang}
             onChange={(e) => onLangChange?.(e.target.value)}
           >
@@ -433,6 +444,19 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
           <h1 className="sg-page-title">{t.pageTitle}</h1>
           <p className="sg-page-sub">{t.pageSub}</p>
 
+          <VoiceControls
+            key={lang}
+            lang={lang}
+            disabled={loading}
+            onBusy={setVoiceBusy}
+            onComplete={(values, context) => {
+              const captured = { ...form, ...values };
+              setForm(captured);
+              autoplay.current = context;
+              runCheck(null, captured);
+            }}
+          />
+          <fieldset className="sg-voice-fields" disabled={voiceBusy || loading}>
           <div className="sg-preset-bar">
             <button type="button" className="sg-preset-chip" onClick={() => loadPreset("nzm_ndls")}>
               {t.sample1}
@@ -538,9 +562,11 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
               </div>
             )}
           </section>
+          </fieldset>
         </main>
       ) : (
         <main className="sg-result-wrap">
+          <VoiceControls key={lang} lang={lang} result={result} autoplay={autoplay} disabled={loading} onBusy={setVoiceBusy} />
           {/* Route Timeline Header */}
           <section className="sg-card sg-timeline-card">
             <div className="sg-timeline-top">
@@ -803,20 +829,20 @@ export default function CheckStatus({ onBackHome, lang = "en", onLangChange }) {
               className="sg-btn-outline-lg"
               onClick={() => setAlertSaved(true)}
             >
-              {alertSaved ? "Monitoring Note Saved ✓" : "Alert Me"}
+              {alertSaved ? "Marked on this page ✓" : "Alert Me"}
             </button>
             <button
               type="button"
               className="sg-btn-outline-lg"
               onClick={() => runCheck()}
-              disabled={loading}
+              disabled={loading || voiceBusy}
             >
               {loading ? "Re-checking..." : "Re-check"}
             </button>
           </div>
           {alertSaved && (
             <div className="sg-notice-card" style={{ marginTop: 12 }}>
-              Live snapshot evaluated at {fmtDateTimeIST(result.evaluated_at)}. Tap <strong>Re-check</strong>{" "}
+              This mark stays on this page only. No notifications are sent. Snapshot taken at {fmtDateTimeIST(result.evaluated_at)}. Tap <strong>Re-check</strong>{" "}
               anytime for fresh RailRadar delays.
             </div>
           )}

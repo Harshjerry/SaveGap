@@ -1,0 +1,29 @@
+.sg-voice {
+  background: #f5faff;
+  border: 1px solid #c3d9ee;
+  border-radius: 15px;
+  padding: 12px 16px;
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+.sg-voice-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.sg-voice-row small { color: #4a5f79; font-size: 13px; }
+.sg-voice-btn, .sg-voice-stop {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 42px; padding: 9px 17px; border: 0; border-radius: 24px;
+  font: inherit; font-weight: 650; cursor: pointer;
+  color: white; background: #13264d;
+}
+.sg-voice-btn:hover { background: #214786; }
+.sg-voice-btn:disabled { opacity: .55; cursor: wait; }
+.sg-voice-stop { margin-left: auto; background: transparent; color: #13264d; text-decoration: underline; }
+.sg-voice-state { display: flex; align-items: center; gap: 9px; }
+.sg-voice-state::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #2976d6; }
+.sg-voice-state.recording::before { background: #d61f4b; box-shadow: 0 0 0 4px #ffe0e7; }
+.sg-voice p { margin: 10px 0 2px; font-size: 16px; font-weight: 550; }
+.sg-voice-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.sg-voice-fields:disabled { opacity: .65; }
+@media (max-width: 520px) {
+  .sg-voice-state { width: 100%; }
+  .sg-voice-row small { width: 100%; }
+}

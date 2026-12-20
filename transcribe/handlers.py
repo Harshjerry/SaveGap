@@ -14,22 +14,22 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, ConfigDict, Field
 
 if __package__:
-    from . import voice
+    from . import voice, stations
 else:
-    import voice
+    import voice, stations
 
 
 QUESTIONS = [
     ("train1", "Say the first train number, one digit at a time.",
      "पहली ट्रेन का नंबर एक एक अंक करके बोलिए।"),
-    ("train1_start_station", "Spell the first train's starting station code, one letter at a time.",
-     "पहली ट्रेन के शुरुआती स्टेशन का कोड एक एक अक्षर करके बोलिए।"),
+    ("train1_start_station", "Say the first train's starting station name or spell the code.",
+     "पहली ट्रेन के शुरुआती स्टेशन का नाम या कोड बोलिए।"),
     ("train1_start_date", "When does the first train start? Say the day, month and year.",
      "पहली ट्रेन किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
     ("train2", "Say the second train number, one digit at a time.",
      "दूसरी ट्रेन का नंबर एक एक अंक करके बोलिए।"),
-    ("train2_start_station", "Spell the second train's starting station code, one letter at a time.",
-     "दूसरी ट्रेन के शुरुआती स्टेशन का कोड एक एक अक्षर करके बोलिए।"),
+    ("train2_start_station", "Say the second train's starting station name or spell the code.",
+     "दूसरी ट्रेन के शुरुआती स्टेशन का नाम या कोड बोलिए।"),
     ("train2_start_date", "When does the second train start? Say the day, month and year.",
      "दूसरी ट्रेन किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
 ]
@@ -91,15 +91,13 @@ def parse_answer(text, language, answers, partial=None):
         text = re.sub(r"^(?:date|तारीख़?|दिनांक)\s+(?:is\s+)?", "", text)
     else:
         text = re.sub(r"^(?:train(?: number)?|ट्रेन(?: नंबर)?)\s+(?:is\s+)?", "", text)
+    original = text
     if language == "hi-IN":
         text = voice.normalize_hindi(text)
     if field.endswith("_start_date"):
         return voice.parse_date(text, partial).isoformat()
     if field.endswith("_start_station"):
-        station = re.sub(r"[\s-]", "", text).upper()
-        if station in {"SKIP", "NONE", "NO", "NULL", "NA", "BLANK", "YES"} or not re.fullmatch("[A-Z]{1,5}", station):
-            raise ValueError("Invalid station code")
-        return station
+        return stations.resolve(original, text)
     digits = "".join(voice.DIGITS.get(w, w) for w in text.replace("-", " ").split())
     if not re.fullmatch("[0-9]{5}", digits) or (answers and digits == answers[0]):
         raise ValueError("Invalid or duplicate train")

@@ -25,13 +25,13 @@ Select Indian English (`en-IN`) or Hindi (`hi-IN`) once and use the same languag
 | Field | Say |
 | --- | --- |
 | train1 | First five-digit train number, one digit at a time |
-| train1_start_station | First train's starting station code, spelled out |
+| train1_start_station | First train's starting station name or spelled code |
 | train1_start_date | Day, month and year at that origin |
 | train2 | Second five-digit train number |
 | train2_start_station | Second train's starting station code |
 | train2_start_date | Day, month and year at that origin |
 
-Missing or invalid speech repeats the current field. For “December twenty twenty six” or “दिसंबर दो हजार छब्बीस”, the next prompt asks only for the day. The result uses YYYY-MM-DD. Station codes are checked for format only.
+Missing or invalid speech repeats the current field. For “December twenty twenty six” or “दिसंबर दो हजार छब्बीस”, the next prompt asks only for the day. The result uses YYYY-MM-DD. The resolver uses a local name index and aliases. Give a specific station or spell its code if prompted again. Confirm the matched codes before scoring. The station directory is a community dataset, and some station names or codes may be missing or outdated.
 
 This changes the five-value contract. Update callers before deploying and restart old sessions. Neither start station identifies where the passenger leaves the first train. Resolve that separately before scoring.
 
@@ -50,4 +50,10 @@ Use `verdict` or `state` with SAFE, WATCH, AT_RISK, MISSED or LOW_CONFIDENCE_STA
 
 ## Lambda runtime
 
-Package `handlers.py` and `voice.py` at the ZIP root with the dependencies in `requirements.txt` for Python 3.12 on Linux x86_64. Entry points are `handlers.collect` and `handlers.speak`. Collection uses `SAVEGAP_BUCKET` and `VOICE_TOKEN_SECRET` (at least 32 random bytes). Run offline tests from the repository root with `python -m unittest transcribe.test_handlers`.
+Package `handlers.py`, `voice.py`, `stations.py`, `stations.tsv`, `stations-license.txt` and `narration.py` at the ZIP root with the dependencies in `requirements.txt` for Python 3.12 on Linux x86_64. Entry points are `handlers.collect` and `handlers.speak`. Collection uses `SAVEGAP_BUCKET` and `VOICE_TOKEN_SECRET` (at least 32 random bytes). Run offline tests from the repository root with `python -m unittest transcribe.test_handlers`.
+
+## Detailed results and station data
+
+Pass detailed=true in the JSON prediction with the two leg objects, arr_station, dep_station, transfer, confidence, walk_min, fallbacks, arr_backups and warnings. Speech includes available times in IST, platforms, delays, recommended and alternative transfers, up to three backup trains with at least 40% catch probability and the page-only Alert Me behavior. Omit detailed for the short prediction.
+
+Station names and codes were extracted from [Indian Railway Data](https://github.com/prasenjit-27/Indian-Railway-Data) under the included MIT license. The lookup also recognizes common Hindi names. In the Check Status integration the client overrides the two station questions for deboarding and pickup.
