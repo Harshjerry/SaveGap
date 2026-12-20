@@ -22,14 +22,16 @@ else:
 QUESTIONS = [
     ("train1", "Say the first train number, one digit at a time.",
      "पहली ट्रेन का नंबर एक एक अंक करके बोलिए।"),
+    ("train1_start_station", "Spell the first train's starting station code, one letter at a time.",
+     "पहली ट्रेन के शुरुआती स्टेशन का कोड एक एक अक्षर करके बोलिए।"),
+    ("train1_start_date", "When does the first train start? Say the day, month and year.",
+     "पहली ट्रेन किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
     ("train2", "Say the second train number, one digit at a time.",
      "दूसरी ट्रेन का नंबर एक एक अंक करके बोलिए।"),
-    ("train1_start_date", "When does the first train leave its origin? Say day, month and year.",
-     "पहली ट्रेन अपने शुरुआती स्टेशन से किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
-    ("train2_start_date", "When does the second train leave its origin? Say day, month and year.",
-     "दूसरी ट्रेन अपने शुरुआती स्टेशन से किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
-    ("station", "Spell the connecting station code, one letter at a time.",
-     "जहाँ ट्रेन बदलनी है, उस स्टेशन का कोड एक एक अक्षर करके बोलिए।"),
+    ("train2_start_station", "Spell the second train's starting station code, one letter at a time.",
+     "दूसरी ट्रेन के शुरुआती स्टेशन का कोड एक एक अक्षर करके बोलिए।"),
+    ("train2_start_date", "When does the second train start? Say the day, month and year.",
+     "दूसरी ट्रेन किस तारीख को चलती है? दिन, महीना और साल बोलिए।"),
 ]
 
 
@@ -48,8 +50,8 @@ def sign(payload):
     return hmac.digest(secret, payload.encode(), "sha256").hex()
 
 
-def pack(language, answers, job=None, source=None):
-    data = [language, answers, job, source, int(time.time()) + 900]
+def pack(language, answers, job=None, source=None, partial=None):
+    data = [2, language, answers, job, source, partial, int(time.time()) + 900]
     payload = base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
     return payload + "." + sign(payload)
 
@@ -58,38 +60,50 @@ def unpack(token, language):
     payload, _, signature = token.partition(".")
     if not signature.isascii() or not hmac.compare_digest(sign(payload), signature):
         raise ValueError("Invalid token")
-    lang, answers, job, source, expires = json.loads(base64.urlsafe_b64decode(payload))
-    if lang != language or time.time() >= expires:
+    version, lang, answers, job, source, partial, expires = json.loads(base64.urlsafe_b64decode(payload))
+    if version != 2 or lang != language or time.time() >= expires:
         raise ValueError("Restart this conversation")
-    return answers, job, source
+    return answers, job, source, partial
 
 
-def prompt(language, answers, retry=False):
+def prompt(language, answers, retry=False, partial=None):
     i = len(answers)
     field, english, hindi = QUESTIONS[i]
     message = hindi if language == "hi-IN" else english
-    if retry:
+    if partial:
+        message = ("उस महीने की कौन सी तारीख? केवल दिन बोलिए।" if language == "hi-IN"
+                   else "Which day of that month? Say just the day.")
+    elif retry:
         message = ("कृपया फिर से बोलिए। " if language == "hi-IN" else "Please try again. ") + message
     audio = voice.synthesize(message, language)
     return {"status": "ask", "field": field, "prompt": message, "retry": retry,
-            "promptBase64": base64.b64encode(audio).decode(), "token": pack(language, answers)}
+            "promptBase64": base64.b64encode(audio).decode(), "token": pack(language, answers, partial=partial)}
 
 
-def parse_answer(text, language, answers):
+def parse_answer(text, language, answers, partial=None):
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Missing answer")
+    field = QUESTIONS[len(answers)][0]
+    text = re.sub(r"[,.:;!?।]+", " ", text.lower()).strip()
+    if field.endswith("_start_station"):
+        text = re.sub(r"^(?:station(?: code)?|स्टेशन(?: का कोड)?)\s+(?:is\s+)?", "", text)
+    elif field.endswith("_start_date"):
+        text = re.sub(r"^(?:date|तारीख़?|दिनांक)\s+(?:is\s+)?", "", text)
+    else:
+        text = re.sub(r"^(?:train(?: number)?|ट्रेन(?: नंबर)?)\s+(?:is\s+)?", "", text)
     if language == "hi-IN":
         text = voice.normalize_hindi(text)
-    text = re.sub(r"[,.:;!?।]+", " ", text.lower()).strip()
-    if len(answers) < 2:
-        digits = "".join(voice.DIGITS.get(w, w) for w in text.replace("-", " ").split())
-        if not re.fullmatch("[0-9]{5}", digits) or digits in answers:
-            raise ValueError("Invalid or duplicate train")
-        return digits
-    if len(answers) < 4:
-        return voice.parse_date(text).isoformat()
-    station = re.sub(r"[\s-]", "", text)
-    if not re.fullmatch("[a-z]{1,5}", station):
-        raise ValueError("Invalid station code")
-    return station.upper()
+    if field.endswith("_start_date"):
+        return voice.parse_date(text, partial).isoformat()
+    if field.endswith("_start_station"):
+        station = re.sub(r"[\s-]", "", text).upper()
+        if station in {"SKIP", "NONE", "NO", "NULL", "NA", "BLANK", "YES"} or not re.fullmatch("[A-Z]{1,5}", station):
+            raise ValueError("Invalid station code")
+        return station
+    digits = "".join(voice.DIGITS.get(w, w) for w in text.replace("-", " ").split())
+    if not re.fullmatch("[0-9]{5}", digits) or (answers and digits == answers[0]):
+        raise ValueError("Invalid or duplicate train")
+    return digits
 
 
 def cleanup(s3, bucket, keys, aws, job):
@@ -109,10 +123,12 @@ def advance(turn):
         if turn.audioBase64 is not None or turn.format is not None:
             raise ValueError("Start with language alone")
         return prompt(lang, [])
-    answers, job, source = unpack(turn.token, lang)
+    answers, job, source, partial = unpack(turn.token, lang)
+    if not job and not turn.audioBase64:
+        return prompt(lang, answers, retry=True, partial=partial)
     bucket = os.environ["SAVEGAP_BUCKET"]
     if not job:
-        if not turn.audioBase64 or not turn.format:
+        if not turn.format:
             raise ValueError("Audio required")
         data = base64.b64decode(turn.audioBase64, validate=True)
         if not 0 < len(data) <= 2 * 1024 * 1024:
@@ -133,7 +149,7 @@ def advance(turn):
         except (ClientError, BotoCoreError):
             cleanup(s3, bucket, [source], aws, None)
             raise
-        return {"status": "processing", "token": pack(lang, answers, job, source)}
+        return {"status": "processing", "token": pack(lang, answers, job, source, partial)}
 
     info = aws.get_transcription_job(TranscriptionJobName=job)["TranscriptionJob"]
     status = info["TranscriptionJobStatus"]
@@ -144,15 +160,17 @@ def advance(turn):
         with closing(s3.get_object(Bucket=bucket, Key=output)["Body"]) as stream:
             records = json.load(stream)["results"]["transcripts"]
         try:
-            answer = parse_answer(records[0]["transcript"] if records else "", lang, answers)
+            answer = parse_answer(records[0].get("transcript") if records else "", lang, answers, partial)
+        except voice.MissingDay as exc:
+            result = prompt(lang, answers, retry=True, partial=exc.partial)
         except ValueError:
-            result = prompt(lang, answers, retry=True)
+            result = prompt(lang, answers, retry=True, partial=partial)
         else:
             answers.append(answer)
-            result = (prompt(lang, answers) if len(answers) < 5 else
+            result = (prompt(lang, answers) if len(answers) < len(QUESTIONS) else
                       {"status": "done", "values": voice.voice_input(*answers)})
     else:
-        result = prompt(lang, answers, retry=True)
+        result = prompt(lang, answers, retry=True, partial=partial)
     cleanup(s3, bucket, [source, output], aws, job)
     return result
 

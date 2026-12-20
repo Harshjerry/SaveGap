@@ -7,7 +7,7 @@ Both operations accept JSON and require AWS SigV4 for service `execute-api` in `
 
 Select Indian English (`en-IN`) or Hindi (`hi-IN`) once and use the same language for all calls.
 
-## Collect five spoken answers
+## Collect six spoken answers (v2)
 
     POST https://0e5mwye2ai.execute-api.ap-south-1.amazonaws.com/voice/collect
 
@@ -18,9 +18,22 @@ Select Indian English (`en-IN`) or Hindi (`hi-IN`) once and use the same languag
        {"language":"en-IN","token":"...","format":"webm","audioBase64":"..."}
 
 4. On HTTP 202 with `status: "processing"`, wait two seconds and poll the same URL with `{"language":"en-IN","token":"..."}`. Always use the newest token. Send one poll at a time and omit audio.
-5. Repeat until HTTP 200 with `status: "done"`. The result preserves train numbers as strings, followed by each train's start date at its origin and the connecting station code.
+5. Repeat until HTTP 200 with `status: "done"`. Read the six strings in question order.
 
-       {"status":"done","values":["12002","12919","2026-12-21","2026-12-22","BPL"]}
+       {"status":"done","values":["12002","NDLS","2026-12-21","12919","BPL","2026-12-22"]}
+
+| Field | Say |
+| --- | --- |
+| train1 | First five-digit train number, one digit at a time |
+| train1_start_station | First train's starting station code, spelled out |
+| train1_start_date | Day, month and year at that origin |
+| train2 | Second five-digit train number |
+| train2_start_station | Second train's starting station code |
+| train2_start_date | Day, month and year at that origin |
+
+Missing or invalid speech repeats the current field. For “December twenty twenty six” or “दिसंबर दो हजार छब्बीस”, the next prompt asks only for the day. The result uses YYYY-MM-DD. Station codes are checked for format only.
+
+This changes the five-value contract. Update callers before deploying and restart old sessions. Neither start station identifies where the passenger leaves the first train. Resolve that separately before scoring.
 
 Use standard base64 without a data URL prefix. Each recording can be up to 2 MiB before encoding. Formats include webm, wav, mp3, mp4, m4a, ogg, flac and amr. Tokens expire after 15 minutes. Restart if the token expires. Avoid logging tokens or recordings.
 

@@ -14,16 +14,18 @@ LANGUAGES = {"en-IN": "English (India)", "hi-IN": "हिन्दी"}
 class Trip(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     train1: str = Field(pattern=r"^[0-9]{5}$")
-    train2: str = Field(pattern=r"^[0-9]{5}$")
+    train1_start_station: str = Field(pattern=r"^[A-Za-z]{1,5}$")
     train1_start_date: date
+    train2: str = Field(pattern=r"^[0-9]{5}$")
+    train2_start_station: str = Field(pattern=r"^[A-Za-z]{1,5}$")
     train2_start_date: date
-    station: str = Field(pattern=r"^[a-zA-Z]{1,5}$")
 
     @model_validator(mode="after")
     def validate_pair(self):
         if self.train1 == self.train2:
             raise ValueError("Use two different trains")
-        self.station = self.station.upper()
+        self.train1_start_station = self.train1_start_station.upper()
+        self.train2_start_station = self.train2_start_station.upper()
         return self
 
 
@@ -37,18 +39,49 @@ ORDINALS = ("first second third fourth fifth sixth seventh eighth ninth tenth el
 ORDINALS = re.sub(r"(twenty|thirty) ", r"\1-", ORDINALS).split()
 
 
-def parse_date(value):
-    value = re.sub(r"\b(the|of|on)\b", " ", value).replace("-", " ")
-    value = " ".join(value.split())
-    for n, word in reversed(list(enumerate(ORDINALS, 1))):
-        value = re.sub(r"\b" + word.replace("-", " ") + r"\b", str(n), value)
+NUMBERS = dict(zip(
+    ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+     "fourteen fifteen sixteen seventeen eighteen nineteen").split(), range(20)))
+for tens, name in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2):
+    NUMBERS[name] = tens * 10
+    for unit, digit in list(NUMBERS.items())[:10]:
+        if digit:
+            NUMBERS[name + " " + unit] = tens * 10 + digit
+NUMBERS.update({word.replace("-", " "): n for n, word in enumerate(ORDINALS, 1)})
+NUMBER_WORDS = re.compile(r"\b(?:" + "|".join(sorted(NUMBERS, key=len, reverse=True)) + r")\b")
+
+
+class MissingDay(ValueError):
+    def __init__(self, month, year):
+        self.partial = [month, year]
+        super().__init__("Missing day")
+
+
+def parse_date(value, partial=None):
+    """Parse one date answer. A month and year can be completed on the next turn."""
+    value = re.sub(r"\b(the|of|on|and)\b", " ", value.lower())
+    value = " ".join(re.sub(r"[-/.,]", " ", value).split())
     value = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", value)
-    for fmt in ("%d %B %Y", "%B %d %Y", "%Y %m %d", "%d %m %Y", "%d/%m/%Y", "%d %b %Y"):
+    value = NUMBER_WORDS.sub(lambda m: str(NUMBERS[m[0]]), value)
+    value = re.sub(r"\b2 thousand\b", "2000", value)
+    value = re.sub(r"\b2000 (\d{1,2})$", lambda m: str(2000 + int(m[1])), value)
+    value = re.sub(r"\b(19|20) (\d{2})$", r"\1\2", value)
+    value = re.sub(r"\b([12]) (\d) (\d) (\d)$", r"\1\2\3\4", value)
+    if partial and re.fullmatch(r"\d{1,2}", value):
+        month, year = partial
+        return date(year, month, int(value))
+    for fmt in ("%d %B %Y", "%B %d %Y", "%Y %m %d", "%d %m %Y", "%d %b %Y", "%b %d %Y"):
         try:
             return datetime.strptime(value, fmt).date()
         except ValueError:
             pass
-    raise ValueError("Speak the day, month name and four-digit year.")
+    for fmt in ("%B %Y", "%b %Y", "%m %Y", "%Y %m"):
+        try:
+            parsed = datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+        raise MissingDay(parsed.month, parsed.year)
+    raise ValueError("Speak the day, month and year.")
 
 
 HINDI_NUMBERS = dict(zip(
@@ -83,10 +116,7 @@ def hindi_letters(word):
 def normalize_hindi(text):
     text = text.translate(str.maketrans("०१२३४५६७८९।", "0123456789 "))
     text = re.sub(r"[,.:;!?]+", " ", text)
-    text = re.sub(r"(पहली|दूसरी) ट्रेन", lambda m: "ट्रेन " + ("1" if m[1] == "पहली" else "2"), text)
-    text = re.sub(r"ट्रेन\s*(एक|दो|1|2)\s*(?:की|का)?\s*", r" train \1 ", text)
-    text = re.sub(r"(?:शुरू होने की |चलने की |प्रस्थान की |स्टार्ट )?(?:तारीख़?|दिनांक|डेट)", " date ", text)
-    text = re.sub(r"(?:कनेक्टिंग |जंक्शन )?स्टेशन(?: का कोड| कोड)?", " station ", text)
+    text = text.replace("पहली", "1").replace("पहला", "1")
     text = text.replace("दो हज़ार ", "दो हजार ").replace("दो हजार ", "2000 ")
     words = []
     for word in text.split():
@@ -106,11 +136,13 @@ class Prediction(BaseModel):
     margin_min: float | None = Field(default=None, allow_inf_nan=False)
 
 
-def voice_input(train1, train2, train1_start_date, train2_start_date, station) -> list[str]:
-    trip = Trip(train1=train1, train2=train2, train1_start_date=train1_start_date,
-                train2_start_date=train2_start_date, station=station)
-    return [trip.train1, trip.train2, trip.train1_start_date.isoformat(),
-            trip.train2_start_date.isoformat(), trip.station]
+def voice_input(train1, train1_start_station, train1_start_date,
+                train2, train2_start_station, train2_start_date) -> list[str]:
+    trip = Trip(train1=train1, train1_start_station=train1_start_station,
+                train1_start_date=train1_start_date, train2=train2,
+                train2_start_station=train2_start_station, train2_start_date=train2_start_date)
+    return [trip.train1, trip.train1_start_station, trip.train1_start_date.isoformat(),
+            trip.train2, trip.train2_start_station, trip.train2_start_date.isoformat()]
 
 
 def voice_output(prediction: Prediction | dict, language="en-IN") -> bytes:
