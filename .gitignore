@@ -1,24 +1,55 @@
-# Environment & secrets
+
+# ==========================================
+# Environment & Secrets
+# ==========================================
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+secrets/
+credentials/
 
-# Python & tests
+# ==========================================
+# Node.js / Frontend
+# ==========================================
+node_modules/
+**/node_modules/
+
+dist/
+build/
+.vite/
+.next/
+.nuxt/
+coverage/
+.npm/
+.eslintcache
+*.tsbuildinfo
+
+# ==========================================
+# Python
+# ==========================================
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
+htmlcov/
 *.egg-info/
-dist/
-build/
 
-# Virtual environments
+# ==========================================
+# Virtual Environments
+# ==========================================
 .venv/
 venv/
 env/
 
-# Terraform / AWS Lambda build artifacts
+# ==========================================
+# Terraform / AWS
+# ==========================================
 .terraform/
 *.tfstate
 *.tfstate.*
@@ -27,8 +58,20 @@ env/
 crash.log
 *.zip
 
+# ==========================================
+# Logs & Temporary Files
+# ==========================================
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+.DS_Store
+
+# ==========================================
 # IDE / OS
+# ==========================================
 .vscode/
 .idea/
-.DS_Store
 Thumbs.db
+desktop.ini
