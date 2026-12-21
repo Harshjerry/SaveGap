@@ -1,6 +1,10 @@
 # SaveGap — Live Fog & Connection Risk Guard for Indian Trains
 <img width="1878" height="876" alt="image" src="https://github.com/user-attachments/assets/adceb659-f51c-4bf8-869d-01924d8855d7" />
 
+**Video Demo** https://www.youtube.com/watch?v=yxoc2cs_zPk
+#
+**Live Demo**  https://6b28aab87e74be48380da854--courageous-peony-508f95.netlify.app/
+
 **SaveGap** helps Indian Railways travellers know — *before they run* — whether they'll catch their connecting train. It combines **live delays, past delay history & trends, winter fog visibility, platform walk penalties, and cross-station Cab/Metro routing** inside a serverless **AWS** architecture, complete with bilingual **English/Hindi voice** and **automated email alerts**.
 
 ---
@@ -10,16 +14,19 @@ During Indian winters, dense fog routinely turns a "safe" 1-hour transfer buffer
 
 SaveGap predicts catch probability with a **split-normal probabilistic risk engine**, explains *why* a verdict was chosen, ranks **live backup trains**, and monitors your trip automatically so you don't have to keep refreshing.
 
+<img width="1852" height="881" alt="image" src="https://github.com/user-attachments/assets/64ff7f43-6b53-4d64-a4b3-ad5b20071c5b" />
+
 ---
 
 ## Key Features
 - **Live probabilistic scoring** — Uses RailRadar live delays, feed-age confidence curves, delay trend, past-run history, and horizon-aware stale thresholds (`10 min` close → `30 min` far).
 - **Fog & weather awareness** — Factors Open-Meteo visibility (`visibility_m` + approach window), suppresses recovery during fog, and applies a `1.45×` road-time multiplier to cabs while keeping **Metro fog-immune**.
 - **Platform & cross-station transfers** — Accounts for far-platform walks (e.g., `PF 4 → PF 8 +6m`) and compares **Cab**, **Metro**, and **connecting trains** when stations differ.
-- **Simulate dense fog (100 m)** — One-click `SIMULATION` toggle on the result card to preview how fog flips catch chance, verdict, and transfer recommendations in real time.
 - **Bilingual voice (EN / HI)** — Hands-free 6-field input via **Amazon Transcribe** (updating the form live as you speak) and spoken verdicts via **Amazon Polly** (`Aditi`).
 - **Automated live alerts** — **EventBridge + DynamoDB + SNS** polls active watches on a proximity & fog-aware cadence (`20m → 10m → 5m → 2m`), sends **one deduplicated email alert** on `MISSED` (or optional `AT_RISK`), and auto-deletes the watch.
 - **Share status & backups** — One-click WhatsApp-ready summary copy and live ranked backup trains (skipping departed services).
+<img width="1882" height="895" alt="image" src="https://github.com/user-attachments/assets/47acf0f9-2789-4989-bd19-8eb3c09ca12e" />
+<img width="1858" height="897" alt="image" src="https://github.com/user-attachments/assets/b9021917-e7ff-4fac-bf91-1723f190c0e1" />
 
 ---
 
