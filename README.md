@@ -2,8 +2,7 @@
 <img width="1878" height="876" alt="image" src="https://github.com/user-attachments/assets/adceb659-f51c-4bf8-869d-01924d8855d7" />
 
 **Video Demo** https://www.youtube.com/watch?v=yxoc2cs_zPk
-#
-**Live Demo**  https://6b28aab87e74be48380da854--courageous-peony-508f95.netlify.app/
+
 
 **SaveGap** helps Indian Railways travellers know — *before they run* — whether they'll catch their connecting train. It combines **live delays, past delay history & trends, winter fog visibility, platform walk penalties, and cross-station Cab/Metro routing** inside a serverless **AWS** architecture, complete with bilingual **English/Hindi voice** and **automated email alerts**.
 
